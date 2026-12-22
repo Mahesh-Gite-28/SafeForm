@@ -1,10 +1,252 @@
+import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { Card } from '@/components/card';
 import { Header } from '@/components/header';
 import { Screen } from '@/components/screen';
+import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
+import { useHistory } from '@/features/history/HistoryContext';
+import {
+  useSettings,
+  type AutoLockTimeout,
+  type SettingsLanguage,
+} from '@/features/settings/SettingsContext';
+import { useUpload } from '@/features/upload/UploadContext';
+import { useVault } from '@/features/vault/VaultContext';
+
+/** Exact privacy text from AGENTS.MD Section 16.8. */
+const PRIVACY_TEXT =
+  'Only the uploaded form images, selected explanation language and approved Vault key names are sent for AI analysis. Actual personal information stored in your Vault is matched locally on your device and is not sent to Gemini.';
+
+const AUTO_LOCK_OPTIONS: { value: AutoLockTimeout; label: string }[] = [
+  { value: 'immediately', label: 'Immediately' },
+  { value: '1m', label: '1 min' },
+  { value: '5m', label: '5 min' },
+  { value: '15m', label: '15 min' },
+  { value: 'never', label: 'Never' },
+];
+
+const LANGUAGE_OPTIONS: SettingsLanguage[] = ['English', 'Hindi', 'Marathi'];
+
+type ChipProps = {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+};
+
+function Chip({ label, selected, onPress }: ChipProps) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      accessibilityLabel={label}
+      style={[styles.chip, selected && styles.chipSelected]}>
+      <Text style={[styles.chipLabel, selected && styles.chipLabelSelected]}>{label}</Text>
+    </Pressable>
+  );
+}
 
 export default function SettingsScreen() {
+  const { autoLockTimeout, defaultLanguage, setAutoLockTimeout, setDefaultLanguage, resetSettings } =
+    useSettings();
+  const { resetVault } = useVault();
+  const { clearPages } = useUpload();
+  const { clearHistory } = useHistory();
+
+  const appVersion = Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? 'Unknown';
+
+  const handleClear = () => {
+    resetVault();
+    clearHistory();
+    clearPages();
+    resetSettings();
+    Alert.alert('Local data cleared', 'All in-memory SafeForm data on this device has been reset.');
+  };
+
+  const confirmClear = () => {
+    Alert.alert(
+      'Clear local data?',
+      'This removes your saved Vault details, analyzed forms, selected pages and settings from this device. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Clear', style: 'destructive', onPress: handleClear },
+      ],
+    );
+  };
+
   return (
     <Screen>
       <Header title="Settings" showBack />
+
+      <Card>
+        <View style={styles.stack}>
+          <View style={styles.stackXs}>
+            <Text style={styles.cardTitle}>Auto-lock timeout</Text>
+            <Text style={styles.cardBody}>
+              Choose how quickly SafeForm locks after you leave it.
+            </Text>
+          </View>
+          <View style={styles.chipRow}>
+            {AUTO_LOCK_OPTIONS.map((option) => (
+              <Chip
+                key={option.value}
+                label={option.label}
+                selected={option.value === autoLockTimeout}
+                onPress={() => setAutoLockTimeout(option.value)}
+              />
+            ))}
+          </View>
+        </View>
+      </Card>
+
+      <Card>
+        <View style={styles.stack}>
+          <View style={styles.stackXs}>
+            <Text style={styles.cardTitle}>Default explanation language</Text>
+            <Text style={styles.cardBody}>Used for AI explanations when you upload a form.</Text>
+          </View>
+          <View style={styles.chipRow}>
+            {LANGUAGE_OPTIONS.map((option) => (
+              <Chip
+                key={option}
+                label={option}
+                selected={option === defaultLanguage}
+                onPress={() => setDefaultLanguage(option)}
+              />
+            ))}
+          </View>
+        </View>
+      </Card>
+
+      <Card>
+        <View style={styles.privacyRow}>
+          <View style={styles.privacyIcon}>
+            <Ionicons name="lock-closed-outline" size={20} color={Colors.primary} />
+          </View>
+          <View style={styles.flex}>
+            <Text style={styles.cardTitle}>Privacy</Text>
+            <Text style={styles.cardBody}>{PRIVACY_TEXT}</Text>
+          </View>
+        </View>
+      </Card>
+
+      <Card>
+        <View style={styles.infoRow}>
+          <Text style={styles.cardTitle}>App version</Text>
+          <Text style={styles.versionValue}>{appVersion}</Text>
+        </View>
+      </Card>
+
+      <Card>
+        <View style={styles.stack}>
+          <View style={styles.stackXs}>
+            <Text style={styles.cardTitle}>Clear local data</Text>
+            <Text style={styles.cardBody}>
+              Removes your Vault details, analyzed forms, selected pages and settings from this
+              device.
+            </Text>
+          </View>
+          <Pressable
+            onPress={confirmClear}
+            accessibilityRole="button"
+            accessibilityLabel="Clear local data"
+            style={({ pressed }) => [styles.dangerButton, pressed && styles.dangerPressed]}>
+            <Ionicons name="trash-outline" size={18} color={Colors.danger} />
+            <Text style={styles.dangerLabel}>Clear Local Data</Text>
+          </Pressable>
+        </View>
+      </Card>
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
+  stack: {
+    gap: Spacing.md,
+  },
+  stackXs: {
+    gap: Spacing.xs,
+  },
+  cardTitle: {
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  cardBody: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    lineHeight: 20,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  chip: {
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.card,
+  },
+  chipSelected: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primarySoft,
+  },
+  chipLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  chipLabelSelected: {
+    color: Colors.primary,
+  },
+  privacyRow: {
+    flexDirection: 'row',
+    gap: Spacing.md,
+  },
+  privacyIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+  },
+  versionValue: {
+    fontSize: FontSize.md,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  dangerButton: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.danger,
+    backgroundColor: Colors.dangerSoft,
+  },
+  dangerPressed: {
+    opacity: 0.85,
+  },
+  dangerLabel: {
+    fontSize: FontSize.md,
+    fontWeight: '600',
+    color: Colors.danger,
+  },
+});

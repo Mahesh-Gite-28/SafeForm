@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
+import { LANGUAGE_CODE, useSettings } from '@/features/settings/SettingsContext';
+
 /** Language used for AI explanations and instructions (AGENTS.MD Section 6). */
 export type UploadLanguage = 'en' | 'hi' | 'mr';
 
@@ -54,8 +56,22 @@ function move(pages: UploadPage[], id: string, offset: number): UploadPage[] {
  * No persistence: selected pages and language live only for the current session.
  */
 export function UploadProvider({ children }: { children: ReactNode }) {
+  const { defaultLanguage } = useSettings();
+  const settingsLanguage: UploadLanguage = LANGUAGE_CODE[defaultLanguage];
+
   const [pages, setPages] = useState<UploadPage[]>([]);
-  const [language, setLanguageState] = useState<UploadLanguage>('en');
+  // A language the user picked on the Upload screen, remembered while the
+  // matching settings default is unchanged. Changing the default in Settings
+  // therefore updates this screen cleanly.
+  const [languageOverride, setLanguageOverride] = useState<{
+    value: UploadLanguage;
+    forDefault: UploadLanguage;
+  } | null>(null);
+
+  const language: UploadLanguage =
+    languageOverride && languageOverride.forDefault === settingsLanguage
+      ? languageOverride.value
+      : settingsLanguage;
 
   const addPages = useCallback((incoming: UploadPage[]) => {
     setPages((prev) => [...prev, ...incoming].slice(0, MAX_PAGES));
@@ -73,9 +89,12 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     setPages((prev) => move(prev, id, 1));
   }, []);
 
-  const setLanguage = useCallback((next: UploadLanguage) => {
-    setLanguageState(next);
-  }, []);
+  const setLanguage = useCallback(
+    (next: UploadLanguage) => {
+      setLanguageOverride({ value: next, forDefault: settingsLanguage });
+    },
+    [settingsLanguage],
+  );
 
   const clearPages = useCallback(() => {
     setPages([]);
