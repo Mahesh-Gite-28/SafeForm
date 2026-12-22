@@ -220,7 +220,7 @@ function CategoryCard({
 }
 
 export default function VaultScreen() {
-  const { vault, customFields, customSections } = useVault();
+  const { vault, customFields, customSections, storageError } = useVault();
   const [query, setQuery] = useState('');
   const [expandedCategory, setExpandedCategory] = useState<VaultCategory | null>(null);
 
@@ -249,11 +249,20 @@ export default function VaultScreen() {
     <Screen>
       <Header
         title="My Vault"
-        subtitle="Stored locally on your device"
+        subtitle="Encrypted locally on your device"
         rightIcon="pencil"
         rightIconLabel="Edit vault details"
         onRightPress={() => openCategory(nextCategory)}
       />
+
+      {storageError ? (
+        <Card style={styles.storageErrorCard}>
+          <View style={styles.storageErrorRow}>
+            <Ionicons name="alert-circle-outline" size={20} color={Colors.danger} />
+            <Text style={styles.storageErrorText}>{storageError}</Text>
+          </View>
+        </Card>
+      ) : null}
 
       <Card>
         <View style={styles.stack}>
@@ -376,6 +385,21 @@ export default function VaultScreen() {
 }
 
 const styles = StyleSheet.create({
+  storageErrorCard: {
+    borderColor: Colors.danger,
+    backgroundColor: Colors.dangerSoft,
+  },
+  storageErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+  },
+  storageErrorText: {
+    flex: 1,
+    fontSize: FontSize.sm,
+    color: Colors.danger,
+    lineHeight: 20,
+  },
   flex: {
     flex: 1,
   },

@@ -66,14 +66,17 @@ export default function SettingsScreen() {
   const appVersion = Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? 'Unknown';
 
   const handleClear = () => {
-    resetVault();
+    void resetVault();
     clearAnalysis();
     void clearHistory();
     clearDocuments();
     clearPages();
     resetSettings();
     void disableLock();
-    Alert.alert('Local data cleared', 'All local SafeForm data on this device has been cleared.');
+    Alert.alert(
+      'Local data cleared',
+      'Your encrypted Vault, encryption key, saved history and local settings have been cleared.',
+    );
   };
 
   const confirmDisableLock = () => {
