@@ -1,10 +1,453 @@
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Pressable,
+  SectionList,
+  StyleSheet,
+  Text,
+  View,
+  type SectionListData,
+} from 'react-native';
+
+import { Badge } from '@/components/badge';
+import { Card } from '@/components/card';
 import { Header } from '@/components/header';
 import { Screen } from '@/components/screen';
+import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
+import { useVault } from '@/features/vault/VaultContext';
+import { mergeVaultWithForm } from '@/utils/mergeVaultWithForm';
+import type { MergedField, SupportingDocument, SupportingDocumentStatus } from '@/types';
+import { mockAnalysis } from './mockAnalysis';
+
+/** A single SectionList section: title + its fields, in original order. */
+type GuideSection = {
+  title: string;
+  data: MergedField[];
+};
+
+const LANGUAGE_LABELS: Record<string, string> = {
+  en: 'English',
+  hi: 'Hindi',
+  mr: 'Marathi',
+};
+
+const DOC_STATUS_LABELS: Record<SupportingDocumentStatus, string> = {
+  required: 'Required',
+  conditional: 'Conditional',
+  not_specified: 'Not specified',
+};
+
+const DOC_STATUS_VARIANTS: Record<
+  SupportingDocumentStatus,
+  'success' | 'warning' | 'info' | 'neutral'
+> = {
+  required: 'warning',
+  conditional: 'info',
+  not_specified: 'neutral',
+};
+
+type BadgeVariant = 'success' | 'warning' | 'info' | 'neutral';
+
+/**
+ * Pick the display variant for a merged field following AGENTS.MD Section 11.
+ * Order of checks does not change results for the current mock data, but keeps
+ * precedence explicit and predictable.
+ */
+function getFieldVariant(field: MergedField): { label: string; variant: BadgeVariant } {
+  if (field.source === 'vault' && field.available) {
+    return { label: 'Vault से उपलब्ध', variant: 'success' };
+  }
+  if (field.source === 'office') {
+    return { label: 'केवल कार्यालय उपयोग के लिए', variant: 'neutral' };
+  }
+  if (field.source === 'leave_blank') {
+    return { label: 'खाली छोड़ें', variant: 'warning' };
+  }
+  if (field.field_type === 'signature' || field.field_type === 'photo') {
+    return { label: 'महत्वपूर्ण निर्देश', variant: 'info' };
+  }
+  return { label: 'खुद भरें', variant: 'warning' };
+}
 
 export default function GuideScreen() {
+  const { vault } = useVault();
+
+  // Merge the analysis with the in-memory Vault locally on the device.
+  const guide = useMemo(() => mergeVaultWithForm(mockAnalysis, vault), [vault]);
+
+  const sections = useMemo<GuideSection[]>(
+    () => guide.sections.map((section) => ({ title: section.section_title, data: section.fields })),
+    [guide.sections],
+  );
+
+  const languageLabel = LANGUAGE_LABELS[guide.language] ?? guide.language;
+  const pageLabel = `${guide.page_count} ${guide.page_count === 1 ? 'page' : 'pages'}`;
+
   return (
-    <Screen>
-      <Header title="Form Filling Guide" showBack />
+    <Screen scroll={false} contentStyle={styles.screenContent}>
+      <View style={styles.appBar}>
+        <Header title="Form Filling Guide" showBack />
+      </View>
+
+      <SectionList
+        sections={sections}
+        keyExtractor={(item) => item.field_id}
+        renderItem={({ item }) => <FieldCard field={item} />}
+        renderSectionHeader={({ section }) => <SectionHeader section={section} />}
+        ListHeaderComponent={
+          <GuideHeader title={guide.form_title} meta={`${pageLabel} • ${languageLabel}`} warnings={guide.warnings} />
+        }
+        ListFooterComponent={<DocumentsToAttach documents={guide.supporting_documents} />}
+        contentContainerStyle={styles.listContent}
+        stickySectionHeadersEnabled={false}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      />
     </Screen>
   );
 }
+
+function GuideHeader({
+  title,
+  meta,
+  warnings,
+}: {
+  title: string;
+  meta: string;
+  warnings: string[];
+}) {
+  return (
+    <View style={styles.guideHeader}>
+      <Text style={styles.formTitle}>{title}</Text>
+      <Text style={styles.formMeta}>{meta}</Text>
+
+      {warnings.length > 0 ? (
+        <View style={styles.warningCard}>
+          <View style={styles.warningTop}>
+            <Ionicons name="alert-circle-outline" size={20} color={Colors.warning} />
+            <Text style={styles.warningTitle}>ध्यान दें</Text>
+          </View>
+          {warnings.map((warning) => (
+            <Text key={warning} style={styles.warningText}>
+              {warning}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function SectionHeader({ section }: { section: SectionListData<MergedField, GuideSection> }) {
+  return (
+    <View style={styles.sectionHeader}>
+      <Text style={styles.sectionTitle}>{section.title}</Text>
+    </View>
+  );
+}
+
+const FieldCard = memo(function FieldCard({ field }: { field: MergedField }) {
+  const variant = getFieldVariant(field);
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = useCallback(async () => {
+    if (!field.value) {
+      return;
+    }
+    await Clipboard.setStringAsync(field.value);
+    setCopied(true);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+    }
+    timerRef.current = setTimeout(() => setCopied(false), 1600);
+  }, [field.value]);
+
+  const hasValue = field.source === 'vault' && field.available && field.value !== null;
+
+  return (
+    <Card style={styles.fieldCard}>
+      <Text style={styles.fieldLabel}>{field.label}</Text>
+      <Badge label={variant.label} variant={variant.variant} />
+
+      {hasValue ? (
+        <View style={styles.valueRow}>
+          <View style={styles.valueBox}>
+            <Text style={styles.valueText}>{field.value}</Text>
+          </View>
+          <Pressable
+            onPress={() => {
+              void handleCopy();
+            }}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={`Copy value for ${field.label}`}
+            style={({ pressed }) => [
+              styles.copyButton,
+              copied && styles.copyButtonDone,
+              pressed && styles.copyButtonPressed,
+            ]}>
+            <Ionicons
+              name={copied ? 'checkmark' : 'copy-outline'}
+              size={16}
+              color={copied ? Colors.success : Colors.primary}
+            />
+            <Text style={[styles.copyLabel, copied && styles.copyLabelDone]}>
+              {copied ? 'Copied' : 'Copy'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <Text style={styles.explanation}>{field.explanation}</Text>
+
+      {field.checkbox_options.length > 0 ? (
+        <View style={styles.optionsBlock}>
+          <Text style={styles.optionsLabel}>Options on the form</Text>
+          <View style={styles.optionsRow}>
+            {field.checkbox_options.map((option) => (
+              <View key={option} style={styles.optionChip}>
+                <Text style={styles.optionText}>{option}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+    </Card>
+  );
+});
+
+function DocumentsToAttach({ documents }: { documents: SupportingDocument[] }) {
+  return (
+    <View style={styles.documentsBlock}>
+      <Text style={styles.documentsTitle}>Documents to Attach</Text>
+
+      {documents.length === 0 ? (
+        <Card>
+          <Text style={styles.docReason}>
+            No specific document attachment is mentioned in the analyzed form.
+          </Text>
+        </Card>
+      ) : (
+        documents.map((document) => (
+          <Card key={document.document_id} style={styles.docCard}>
+            <Text style={styles.docName}>{document.document_name}</Text>
+            <Badge
+              label={DOC_STATUS_LABELS[document.status]}
+              variant={DOC_STATUS_VARIANTS[document.status]}
+            />
+
+            {document.submission_type || document.source_page !== null ? (
+              <View style={styles.docMetaRow}>
+                {document.submission_type ? (
+                  <Text style={styles.docMeta}>
+                    {document.submission_type.charAt(0).toUpperCase() +
+                      document.submission_type.slice(1)}
+                  </Text>
+                ) : null}
+                {document.submission_type && document.source_page !== null ? (
+                  <Text style={styles.docMetaDivider}>•</Text>
+                ) : null}
+                {document.source_page !== null ? (
+                  <Text style={styles.docMeta}>Source page {document.source_page}</Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            <Text style={styles.docReason}>{document.reason}</Text>
+          </Card>
+        ))
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screenContent: {
+    padding: 0,
+    gap: 0,
+  },
+  appBar: {
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.lg,
+    paddingBottom: Spacing.md,
+  },
+  listContent: {
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: Spacing.xxl,
+  },
+  guideHeader: {
+    gap: Spacing.sm,
+    paddingBottom: Spacing.md,
+  },
+  formTitle: {
+    fontSize: FontSize.xl,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  formMeta: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    fontWeight: '600',
+  },
+  warningCard: {
+    marginTop: Spacing.sm,
+    backgroundColor: Colors.warningSoft,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.warning,
+    padding: Spacing.lg,
+    gap: Spacing.sm,
+  },
+  warningTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  warningTitle: {
+    fontSize: FontSize.md,
+    fontWeight: '700',
+    color: Colors.warning,
+  },
+  warningText: {
+    fontSize: FontSize.sm,
+    color: Colors.textPrimary,
+    lineHeight: 22,
+  },
+  sectionHeader: {
+    marginTop: Spacing.lg,
+    marginBottom: Spacing.md,
+  },
+  sectionTitle: {
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  fieldCard: {
+    gap: Spacing.sm,
+    marginBottom: Spacing.md,
+  },
+  fieldLabel: {
+    fontSize: FontSize.md,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  valueRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: Spacing.sm,
+  },
+  valueBox: {
+    flex: 1,
+    justifyContent: 'center',
+    backgroundColor: Colors.successSoft,
+    borderRadius: Radius.md,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.md,
+  },
+  valueText: {
+    fontSize: FontSize.md,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  copyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.card,
+  },
+  copyButtonDone: {
+    borderColor: Colors.success,
+  },
+  copyButtonPressed: {
+    opacity: 0.85,
+  },
+  copyLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  copyLabelDone: {
+    color: Colors.success,
+  },
+  explanation: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    lineHeight: 22,
+  },
+  optionsBlock: {
+    gap: Spacing.sm,
+  },
+  optionsLabel: {
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Colors.textMuted,
+  },
+  optionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  optionChip: {
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.background,
+    borderRadius: Radius.pill,
+    paddingVertical: Spacing.xs,
+    paddingHorizontal: Spacing.md,
+  },
+  optionText: {
+    fontSize: FontSize.sm,
+    color: Colors.textPrimary,
+  },
+  documentsBlock: {
+    marginTop: Spacing.lg,
+    gap: Spacing.md,
+  },
+  documentsTitle: {
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  docCard: {
+    gap: Spacing.sm,
+  },
+  docName: {
+    fontSize: FontSize.md,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  docMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  docMeta: {
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  docMetaDivider: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+  },
+  docReason: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    lineHeight: 22,
+  },
+});
