@@ -2,10 +2,11 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
 import { Colors } from '@/constants/theme';
+import { VaultProvider } from '@/features/vault/VaultContext';
 
 export default function RootLayout() {
   return (
-    <>
+    <VaultProvider>
       <StatusBar style="dark" />
       <Stack
         screenOptions={{
@@ -21,6 +22,6 @@ export default function RootLayout() {
         <Stack.Screen name="settings" />
         <Stack.Screen name="lock" />
       </Stack>
-    </>
+    </VaultProvider>
   );
 }
