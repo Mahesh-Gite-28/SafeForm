@@ -9,6 +9,7 @@ import { Header } from '@/components/header';
 import { Screen } from '@/components/screen';
 import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
 import { useAnalysis } from '@/features/analysis/AnalysisContext';
+import { useHistory } from '@/features/history/HistoryContext';
 import { useUpload, type UploadLanguage } from '@/features/upload/UploadContext';
 import {
   ANALYSIS_DELAY_MS,
@@ -37,8 +38,10 @@ type Status = 'loading' | 'success' | 'error';
 export default function AnalysisScreen() {
   const { pages, language } = useUpload();
   const { setAnalysis } = useAnalysis();
+  const { saveAnalysisToHistory } = useHistory();
   const [status, setStatus] = useState<Status>('loading');
   const [stepIndex, setStepIndex] = useState(0);
+  const [savedEntryId, setSavedEntryId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState(
     'Something went wrong while analyzing your form. Please check your connection and try again.',
   );
@@ -50,13 +53,25 @@ export default function AnalysisScreen() {
     const controller = new AbortController();
     abortRef.current = controller;
 
+    setSavedEntryId(null);
     setStepIndex(0);
     setStatus('loading');
 
     analyzeForm(pages, language, { signal: controller.signal, simulateError })
-      .then((result) => {
+      .then(async (result) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setAnalysis(result);
+        try {
+          const entry = await saveAnalysisToHistory(result);
+          if (!controller.signal.aborted) {
+            setSavedEntryId(entry.id);
+          }
+        } catch {
+          // Persistence failure should not discard a successful in-memory analysis.
+        }
         if (!controller.signal.aborted) {
-          setAnalysis(result);
           setStepIndex(STEPS.length);
           setStatus('success');
         }
@@ -72,7 +87,7 @@ export default function AnalysisScreen() {
         );
         setStatus('error');
       });
-  }, [pages, language, simulateError, setAnalysis]);
+  }, [pages, language, simulateError, setAnalysis, saveAnalysisToHistory]);
 
   // Run the analysis on mount and abort any in-flight request on unmount.
   useEffect(() => {
@@ -98,9 +113,13 @@ export default function AnalysisScreen() {
   // On success, replace this screen so Back does not return to the loading state.
   useEffect(() => {
     if (status === 'success') {
-      router.replace('/guide');
+      if (savedEntryId) {
+        router.replace({ pathname: '/guide', params: { id: savedEntryId } });
+      } else {
+        router.replace('/guide');
+      }
     }
-  }, [status]);
+  }, [status, savedEntryId]);
 
   const handleCancel = useCallback(() => {
     abortRef.current?.abort();

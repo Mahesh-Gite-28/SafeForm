@@ -8,6 +8,7 @@ import { Card } from '@/components/card';
 import { Header } from '@/components/header';
 import { Screen } from '@/components/screen';
 import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
+import { useAnalysis } from '@/features/analysis/AnalysisContext';
 import { useDocuments } from '@/features/documents/DocumentsContext';
 import { useHistory } from '@/features/history/HistoryContext';
 import { useAppLock } from '@/features/lock/AppLockContext';
@@ -57,6 +58,7 @@ export default function SettingsScreen() {
     useSettings();
   const { resetVault } = useVault();
   const { clearPages } = useUpload();
+  const { clearAnalysis } = useAnalysis();
   const { clearHistory } = useHistory();
   const { clearDocuments } = useDocuments();
   const { lockEnabled, isDeviceAuthAvailable, enableLock, disableLock } = useAppLock();
@@ -65,12 +67,13 @@ export default function SettingsScreen() {
 
   const handleClear = () => {
     resetVault();
-    clearHistory();
+    clearAnalysis();
+    void clearHistory();
     clearDocuments();
     clearPages();
     resetSettings();
     void disableLock();
-    Alert.alert('Local data cleared', 'All in-memory SafeForm data on this device has been reset.');
+    Alert.alert('Local data cleared', 'All local SafeForm data on this device has been cleared.');
   };
 
   const confirmDisableLock = () => {

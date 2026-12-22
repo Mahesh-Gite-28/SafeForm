@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Modal,
   Pressable,
   ScrollView,
@@ -21,8 +22,9 @@ import { Screen } from '@/components/screen';
 import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
 import { VAULT_REGISTRY } from '@/constants/vaultRegistry';
 import { useAnalysis } from '@/features/analysis/AnalysisContext';
+import { useHistory } from '@/features/history/HistoryContext';
 import { useVault } from '@/features/vault/VaultContext';
-import type { MergedField, SupportingDocument, SupportingDocumentStatus } from '@/types';
+import type { FormAnalysis, MergedField, SupportingDocument, SupportingDocumentStatus } from '@/types';
 import { mergeVaultWithForm } from '@/utils/mergeVaultWithForm';
 
 const LOW_CONFIDENCE_THRESHOLD = 0.7;
@@ -114,15 +116,69 @@ function getFieldVariant(
 }
 
 export default function GuideScreen() {
-  const { analysis } = useAnalysis();
+  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const savedId = Array.isArray(params.id) ? params.id[0] : params.id;
+
+  const { analysis: currentAnalysis } = useAnalysis();
+  const { loadAnalysisById } = useHistory();
   const { vault, customFields, customSections } = useVault();
 
-  // Tracks low-confidence fields where the user explicitly chose to use the Vault value.
-  const [confirmedFieldIds, setConfirmedFieldIds] = useState<Record<string, boolean>>({});
-  // Tracks on-device manual Vault selections for unmapped fields.
-  const [manualPicks, setManualPicks] = useState<Record<string, VaultPickerOption>>({});
-  // Field ID currently open in the "Fill from Vault" modal picker.
-  const [pickerFieldId, setPickerFieldId] = useState<string | null>(null);
+  const [savedState, setSavedState] = useState<{
+    id: string;
+    analysis: FormAnalysis | null;
+  } | null>(null);
+
+  // Load saved analysis when opened via `/guide?id=...`.
+  useEffect(() => {
+    if (!savedId) {
+      return;
+    }
+
+    let active = true;
+    loadAnalysisById(savedId)
+      .then((loaded) => {
+        if (active) {
+          setSavedState({ id: savedId, analysis: loaded });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setSavedState({ id: savedId, analysis: null });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [savedId, loadAnalysisById]);
+
+  const isLoadingSaved = Boolean(savedId && (!savedState || savedState.id !== savedId));
+  const analysis = savedId
+    ? savedState && savedState.id === savedId
+      ? savedState.analysis
+      : null
+    : currentAnalysis;
+
+  // Per-guide local UI state, automatically scoped to the active `analysis` object
+  // so switching forms never leaks previous overrides and requires no reset effect.
+  const [overrideState, setOverrideState] = useState<{
+    forAnalysis: FormAnalysis | null;
+    confirmedFieldIds: Record<string, boolean>;
+    manualPicks: Record<string, VaultPickerOption>;
+    pickerFieldId: string | null;
+  }>({
+    forAnalysis: null,
+    confirmedFieldIds: {},
+    manualPicks: {},
+    pickerFieldId: null,
+  });
+
+  const confirmedFieldIds =
+    overrideState.forAnalysis === analysis ? overrideState.confirmedFieldIds : {};
+  const manualPicks =
+    overrideState.forAnalysis === analysis ? overrideState.manualPicks : {};
+  const pickerFieldId =
+    overrideState.forAnalysis === analysis ? overrideState.pickerFieldId : null;
 
   // Merge the real analysis with the local in-memory Vault strictly on device.
   const guide = useMemo(
@@ -181,32 +237,85 @@ export default function GuideScreen() {
     return options;
   }, [vault, customFields, customSections]);
 
-  const handleToggleLowConfidence = useCallback((fieldId: string) => {
-    setConfirmedFieldIds((prev) => ({ ...prev, [fieldId]: !prev[fieldId] }));
-  }, []);
+  const handleToggleLowConfidence = useCallback(
+    (fieldId: string) => {
+      setOverrideState((prev) => {
+        const base =
+          prev.forAnalysis === analysis
+            ? prev
+            : { forAnalysis: analysis, confirmedFieldIds: {}, manualPicks: {}, pickerFieldId: null };
+        return {
+          ...base,
+          confirmedFieldIds: {
+            ...base.confirmedFieldIds,
+            [fieldId]: !base.confirmedFieldIds[fieldId],
+          },
+        };
+      });
+    },
+    [analysis],
+  );
 
-  const handleOpenPicker = useCallback((fieldId: string) => {
-    setPickerFieldId(fieldId);
-  }, []);
+  const handleOpenPicker = useCallback(
+    (fieldId: string) => {
+      setOverrideState((prev) => {
+        const base =
+          prev.forAnalysis === analysis
+            ? prev
+            : { forAnalysis: analysis, confirmedFieldIds: {}, manualPicks: {}, pickerFieldId: null };
+        return { ...base, pickerFieldId: fieldId };
+      });
+    },
+    [analysis],
+  );
+
+  const handleClosePicker = useCallback(() => {
+    setOverrideState((prev) =>
+      prev.forAnalysis === analysis ? { ...prev, pickerFieldId: null } : prev,
+    );
+  }, [analysis]);
 
   const handleSelectOption = useCallback(
     (option: VaultPickerOption) => {
-      if (!pickerFieldId) {
-        return;
-      }
-      setManualPicks((prev) => ({ ...prev, [pickerFieldId]: option }));
-      setPickerFieldId(null);
+      setOverrideState((prev) => {
+        if (prev.forAnalysis !== analysis || !prev.pickerFieldId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          manualPicks: { ...prev.manualPicks, [prev.pickerFieldId]: option },
+          pickerFieldId: null,
+        };
+      });
     },
-    [pickerFieldId],
+    [analysis],
   );
 
-  const handleClearManualPick = useCallback((fieldId: string) => {
-    setManualPicks((prev) => {
-      const next = { ...prev };
-      delete next[fieldId];
-      return next;
-    });
-  }, []);
+  const handleClearManualPick = useCallback(
+    (fieldId: string) => {
+      setOverrideState((prev) => {
+        if (prev.forAnalysis !== analysis) {
+          return prev;
+        }
+        const nextPicks = { ...prev.manualPicks };
+        delete nextPicks[fieldId];
+        return { ...prev, manualPicks: nextPicks };
+      });
+    },
+    [analysis],
+  );
+
+  if (isLoadingSaved) {
+    return (
+      <Screen>
+        <Header title="Form Filling Guide" showBack />
+        <Card style={styles.emptyCard}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.emptyText}>Loading saved guide…</Text>
+        </Card>
+      </Screen>
+    );
+  }
 
   if (!guide) {
     return (
@@ -214,10 +323,13 @@ export default function GuideScreen() {
         <Header title="Form Filling Guide" showBack />
         <Card style={styles.emptyCard}>
           <Ionicons name="document-text-outline" size={40} color={Colors.textMuted} />
-          <Text style={styles.emptyTitle}>No form analysis yet</Text>
+          <Text style={styles.emptyTitle}>
+            {savedId ? 'Saved guide not found' : 'No form analysis yet'}
+          </Text>
           <Text style={styles.emptyText}>
-            Upload a blank physical form and run analysis to see your personalized, section-wise
-            filling guide here.
+            {savedId
+              ? 'This saved analysis may have been deleted or could not be read from this device.'
+              : 'Upload a blank physical form and run analysis to see your personalized, section-wise filling guide here.'}
           </Text>
           <Button title="Upload Form" onPress={() => router.replace('/upload')} />
         </Card>
@@ -266,13 +378,13 @@ export default function GuideScreen() {
         visible={pickerFieldId !== null}
         transparent
         animationType="slide"
-        onRequestClose={() => setPickerFieldId(null)}>
+        onRequestClose={handleClosePicker}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Fill from Vault</Text>
               <Pressable
-                onPress={() => setPickerFieldId(null)}
+                onPress={handleClosePicker}
                 hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel="Close Vault picker">

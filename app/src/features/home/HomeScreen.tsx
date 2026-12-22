@@ -8,19 +8,11 @@ import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Screen } from '@/components/screen';
 import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
+import { useHistory } from '@/features/history/HistoryContext';
 import { useVault } from '@/features/vault/VaultContext';
-import type { RecentForm } from '@/types';
 import { vaultCompletion } from '@/utils/vaultCompletion';
 
-/** Fictional recent forms until real history/persistence exists. */
-const RECENT_FORMS: RecentForm[] = [
-  {
-    id: 'sbi-kyc-update',
-    title: 'SBI KYC Update Form',
-    date: 'Today, 10:42 AM',
-    page_count: 3,
-  },
-];
+const MAX_RECENT_ON_HOME = 3;
 
 /** First word of `full_name`, or an empty string when unavailable. */
 function firstName(fullName: string | undefined): string {
@@ -77,6 +69,8 @@ function ProgressRing({ value, size = 92, strokeWidth = 10 }: ProgressRingProps)
 
 export default function HomeScreen() {
   const { vault } = useVault();
+  const { history } = useHistory();
+  const recentForms = history.slice(0, MAX_RECENT_ON_HOME);
   const completion = vaultCompletion(vault);
   const name = firstName(vault.full_name);
   const greeting = name ? `Hello, ${name} 👋` : 'Hello 👋';
@@ -164,7 +158,7 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
-      {RECENT_FORMS.length === 0 ? (
+      {recentForms.length === 0 ? (
         <Card>
           <View style={styles.emptyState}>
             <Ionicons name="document-text-outline" size={28} color={Colors.textMuted} />
@@ -175,7 +169,7 @@ export default function HomeScreen() {
           </View>
         </Card>
       ) : (
-        RECENT_FORMS.map((form) => (
+        recentForms.map((form) => (
           <Card key={form.id}>
             <View style={styles.stack}>
               <View style={styles.recentTopRow}>
@@ -186,7 +180,7 @@ export default function HomeScreen() {
                 {form.date} • {form.page_count} {form.page_count === 1 ? 'page' : 'pages'}
               </Text>
               <Pressable
-                onPress={() => router.push('/guide')}
+                onPress={() => router.push({ pathname: '/guide', params: { id: form.id } })}
                 hitSlop={8}
                 style={styles.viewResults}
                 accessibilityRole="button"

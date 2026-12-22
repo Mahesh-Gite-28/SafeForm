@@ -4,4 +4,5 @@ export type RecentForm = {
   title: string;
   date: string;
   page_count: number;
+  language?: string;
 };
