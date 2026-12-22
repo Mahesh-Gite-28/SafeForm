@@ -364,4 +364,307 @@ describe('geminiService', () => {
       (err) => err.status === 422 && err.code === 'UNREADABLE_FORM',
     );
   });
+
+  it('keeps 3 pages in a single API call without chunking', async () => {
+    const { client, calls } = createMockClient(() => makeOkResponse());
+    const service = createGeminiService({ client, retryDelayMs: 0 });
+    const result = await service.analyzeFormPages({
+      pages: makePages(3),
+      language: 'en',
+      allowedVaultKeys: ['full_name'],
+    });
+
+    assert.equal(calls.length, 1);
+    assert.equal(result.page_count, 3);
+  });
+
+  it('splits a 5-page form into [1,2,3] and [4,5], preserves page numbers, and merges results', async () => {
+    const seenBatches = [];
+    const { client, calls } = createMockClient((req) => {
+      const header = req.contents[0].text;
+      seenBatches.push(header);
+
+      if (header.includes('batch: 1, 2, 3')) {
+        return makeOkResponse({
+          form_title: 'Long Scholarship Form',
+          sections: [
+            {
+              section_title: 'A. PERSONAL',
+              fields: [
+                {
+                  label: 'Full Name',
+                  page_number: 1,
+                  field_type: 'text',
+                  vault_key: 'full_name',
+                  explanation: 'Enter name.',
+                  required: true,
+                  office_use_only: false,
+                  leave_blank: false,
+                  checkbox_options: [],
+                  format_hint: null,
+                  confidence: 0.95,
+                  source_evidence: 'Page 1',
+                },
+                {
+                  label: 'Address Line',
+                  page_number: 3,
+                  field_type: 'text',
+                  vault_key: 'address_line',
+                  explanation: 'Enter address.',
+                  required: true,
+                  office_use_only: false,
+                  leave_blank: false,
+                  checkbox_options: [],
+                  format_hint: null,
+                  confidence: 0.9,
+                  source_evidence: 'Page 3',
+                },
+              ],
+            },
+          ],
+          supporting_documents: [
+            {
+              document_name: 'ID Proof',
+              status: 'required',
+              reason: 'Listed on page 3.',
+              submission_type: 'photocopy',
+              source_page: 3,
+            },
+          ],
+          warnings: ['Shared warning'],
+        });
+      }
+
+      // Return batch-relative page numbers (1, 2) for pages (4, 5) to test remapping.
+      return makeOkResponse({
+        form_title: 'Long Scholarship Form',
+        sections: [
+          {
+            section_title: 'A. PERSONAL (continued)',
+            fields: [
+              {
+                label: 'PIN Code',
+                page_number: 1,
+                field_type: 'number',
+                vault_key: 'pincode',
+                explanation: 'Enter PIN.',
+                required: true,
+                office_use_only: false,
+                leave_blank: false,
+                checkbox_options: [],
+                format_hint: '6 digits',
+                confidence: 0.9,
+                source_evidence: 'Page 4',
+              },
+            ],
+          },
+          {
+            section_title: 'B. DECLARATION',
+            fields: [
+              {
+                label: 'Signature',
+                page_number: 2,
+                field_type: 'signature',
+                vault_key: null,
+                explanation: 'Sign here.',
+                required: true,
+                office_use_only: false,
+                leave_blank: false,
+                checkbox_options: [],
+                format_hint: null,
+                confidence: 0.98,
+                source_evidence: 'Page 5',
+              },
+            ],
+          },
+        ],
+        supporting_documents: [
+          {
+            document_name: 'ID Proof',
+            status: 'not_specified',
+            reason: 'Repeated.',
+            submission_type: null,
+            source_page: 2,
+          },
+        ],
+        warnings: ['shared warning'],
+      });
+    });
+
+    const service = createGeminiService({ client, retryDelayMs: 0, concurrency: 2 });
+    const result = await service.analyzeFormPages({
+      pages: makePages(5),
+      language: 'en',
+      allowedVaultKeys: ['full_name', 'address_line', 'pincode'],
+    });
+
+    assert.equal(calls.length, 2);
+    assert.ok(seenBatches.some((h) => h.includes('batch: 1, 2, 3')));
+    assert.ok(seenBatches.some((h) => h.includes('batch: 4, 5')));
+    assert.equal(result.page_count, 5);
+    assert.equal(result.sections.length, 2);
+    assert.deepStrictEqual(
+      result.sections[0].fields.map((f) => [f.label, f.page_number]),
+      [
+        ['Full Name', 1],
+        ['Address Line', 3],
+        ['PIN Code', 4],
+      ],
+    );
+    assert.deepStrictEqual(
+      result.sections[1].fields.map((f) => [f.label, f.page_number]),
+      [['Signature', 5]],
+    );
+    assert.deepStrictEqual(
+      result.sections.flatMap((s) => s.fields.map((f) => f.field_id)),
+      ['field_001', 'field_002', 'field_003', 'field_004'],
+    );
+    assert.equal(result.supporting_documents.length, 1);
+    assert.equal(result.supporting_documents[0].status, 'required');
+    assert.equal(result.warnings.filter((w) => /shared warning/i.test(w)).length, 1);
+    // Page 2 had no fields extracted -> unclear warning added.
+    assert.ok(result.warnings.some((w) => /Page 2 appears unclear/i.test(w)));
+  });
+
+  it('limits parallel chunk calls to configured concurrency (2 for 10-page form)', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    const { client, calls } = createMockClient(async (req) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      inFlight -= 1;
+
+      const match = req.contents[0].text.match(/batch: (\d+)/);
+      const firstPage = Number.parseInt(match[1], 10);
+      return makeOkResponse({
+        form_title: 'Ten Page Form',
+        sections: [
+          {
+            section_title: `Section ${firstPage}`,
+            fields: [
+              {
+                label: `Field ${firstPage}`,
+                page_number: firstPage,
+                field_type: 'text',
+                vault_key: null,
+                explanation: 'Fill.',
+                required: null,
+                office_use_only: false,
+                leave_blank: false,
+                checkbox_options: [],
+                format_hint: null,
+                confidence: 0.9,
+                source_evidence: `Page ${firstPage}`,
+              },
+            ],
+          },
+        ],
+        supporting_documents: [],
+        warnings: [],
+      });
+    });
+
+    const service = createGeminiService({ client, retryDelayMs: 0, concurrency: 2 });
+    const result = await service.analyzeFormPages({
+      pages: makePages(10),
+      language: 'en',
+      allowedVaultKeys: [],
+    });
+
+    assert.equal(calls.length, 4);
+    assert.equal(maxInFlight, 2);
+    assert.equal(result.page_count, 10);
+    assert.deepStrictEqual(
+      result.sections.map((s) => s.section_title),
+      ['Section 1', 'Section 4', 'Section 7', 'Section 10'],
+    );
+  });
+
+  it('fails the entire request and aborts sibling chunks if any chunk fails', async () => {
+    let siblingAborted = false;
+    const { client } = createMockClient((req) => {
+      const header = req.contents[0].text;
+      if (header.includes('batch: 1, 2, 3')) {
+        return makeOkResponse(makeRawGeminiPayload(), FinishReason.MAX_TOKENS);
+      }
+
+      req.config.abortSignal.addEventListener('abort', () => {
+        siblingAborted = true;
+      });
+      return new Promise(() => {});
+    });
+
+    const service = createGeminiService({ client, retryDelayMs: 0, concurrency: 2 });
+    await assert.rejects(
+      () => service.analyzeFormPages({ pages: makePages(5), language: 'en', allowedVaultKeys: [] }),
+      (err) => err.status === 502 && err.code === 'AI_OUTPUT_TRUNCATED',
+    );
+    assert.equal(siblingAborted, true);
+  });
+
+  it('succeeds with warnings if one chunk is empty on a multi-page form, and returns 422 if all chunks are empty', async () => {
+    const partialClient = createMockClient((req) => {
+      if (req.contents[0].text.includes('batch: 1, 2, 3')) {
+        return makeOkResponse({
+          form_title: 'Partial Form',
+          sections: [
+            {
+              section_title: 'Main',
+              fields: [
+                {
+                  label: 'Name',
+                  page_number: 1,
+                  field_type: 'text',
+                  vault_key: 'full_name',
+                  explanation: 'Name.',
+                  required: true,
+                  office_use_only: false,
+                  leave_blank: false,
+                  checkbox_options: [],
+                  format_hint: null,
+                  confidence: 0.9,
+                  source_evidence: 'Page 1',
+                },
+              ],
+            },
+          ],
+          supporting_documents: [],
+          warnings: [],
+        });
+      }
+      return makeOkResponse({
+        form_title: 'Partial Form',
+        sections: [],
+        supporting_documents: [],
+        warnings: ['Pages 4 and 5 are unreadable.'],
+      });
+    }).client;
+
+    const partialService = createGeminiService({ client: partialClient, retryDelayMs: 0 });
+    const partialResult = await partialService.analyzeFormPages({
+      pages: makePages(5),
+      language: 'en',
+      allowedVaultKeys: ['full_name'],
+    });
+    assert.equal(partialResult.sections[0].fields.length, 1);
+    assert.ok(partialResult.warnings.some((w) => /Page 4 appears unclear/i.test(w)));
+    assert.ok(partialResult.warnings.some((w) => /Page 5 appears unclear/i.test(w)));
+
+    const allEmptyClient = createMockClient(() =>
+      makeOkResponse({
+        form_title: 'Blank',
+        sections: [],
+        supporting_documents: [],
+        warnings: [],
+      }),
+    ).client;
+    const emptyService = createGeminiService({ client: allEmptyClient, retryDelayMs: 0 });
+    await assert.rejects(
+      () =>
+        emptyService.analyzeFormPages({ pages: makePages(5), language: 'en', allowedVaultKeys: [] }),
+      (err) => err.status === 422 && err.code === 'UNREADABLE_FORM',
+    );
+  });
 });

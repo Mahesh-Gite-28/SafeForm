@@ -8,10 +8,18 @@ const {
   buildAnalysisContents,
 } = require('../prompts/formAnalysis.prompt');
 const {
+  GeminiFormAnalysisSchema,
   geminiFormAnalysisJsonSchema,
-  normalizeFormAnalysis,
 } = require('../schemas');
 const { createAppError } = require('../utils/appError');
+const {
+  MAX_PAGES_PER_CHUNK,
+  DEFAULT_CHUNK_CONCURRENCY,
+  chunkPages,
+  runWithConcurrency,
+  remapBatchRelativePages,
+  mergeFormAnalyses,
+} = require('./mergeFormAnalysis');
 
 const DEFAULT_TIMEOUT_MS = 90 * 1000;
 const DEFAULT_RETRY_DELAY_MS = 500;
@@ -71,12 +79,33 @@ function countTotalFields(analysis) {
   return count;
 }
 
+function hasOutOfRangePage(rawChunk, totalPages) {
+  for (const section of rawChunk.sections) {
+    for (const field of section.fields) {
+      if (field.page_number > totalPages) {
+        return true;
+      }
+    }
+  }
+  for (const doc of rawChunk.supporting_documents) {
+    if (doc.source_page !== null && doc.source_page > totalPages) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Calls `ai.models.generateContent` bounded by the remaining deadline.
- * Ensures the request aborts and never hangs past the 90s timeout even if the
- * underlying client ignores `abortSignal`.
+ * Calls `ai.models.generateContent` bounded by the remaining deadline and an
+ * optional sibling-cancellation `parentSignal`.
  */
-async function callWithTimeout(ai, request, remainingMs) {
+async function callWithTimeout(ai, request, remainingMs, parentSignal) {
+  if (parentSignal && parentSignal.aborted) {
+    const aborted = new Error('Batch cancelled because another chunk failed');
+    aborted.code = 'BATCH_CANCELLED';
+    throw aborted;
+  }
+
   if (remainingMs <= 0) {
     throw createAppError(
       504,
@@ -87,8 +116,9 @@ async function callWithTimeout(ai, request, remainingMs) {
 
   const controller = new AbortController();
   let timer;
+  let onParentAbort;
 
-  const timeoutPromise = new Promise((_, reject) => {
+  const cancelPromise = new Promise((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
       reject(
@@ -99,6 +129,16 @@ async function callWithTimeout(ai, request, remainingMs) {
         ),
       );
     }, remainingMs);
+
+    if (parentSignal) {
+      onParentAbort = () => {
+        controller.abort();
+        const aborted = new Error('Batch cancelled because another chunk failed');
+        aborted.code = 'BATCH_CANCELLED';
+        reject(aborted);
+      };
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
   });
 
   try {
@@ -109,8 +149,11 @@ async function callWithTimeout(ai, request, remainingMs) {
         abortSignal: controller.signal,
       },
     });
-    return await Promise.race([callPromise, timeoutPromise]);
+    return await Promise.race([callPromise, cancelPromise]);
   } catch (err) {
+    if (err && err.code === 'BATCH_CANCELLED') {
+      throw err;
+    }
     if (isTimeoutError(err)) {
       throw createAppError(
         504,
@@ -121,17 +164,22 @@ async function callWithTimeout(ai, request, remainingMs) {
     throw err;
   } finally {
     clearTimeout(timer);
+    if (parentSignal && onParentAbort) {
+      parentSignal.removeEventListener('abort', onParentAbort);
+    }
   }
 }
 
 /**
- * Parses and normalizes a Gemini response.
+ * Parses and validates a single chunk's Gemini response against
+ * `GeminiFormAnalysisSchema`.
  * Throws:
  * - `AI_OUTPUT_TRUNCATED` (502) when `finishReason === MAX_TOKENS`
  * - `AI_SERVICE_ERROR` (502) for other non-STOP finish reasons
- * - `INVALID_JSON` sentinel error when text is missing, malformed JSON, or fails Zod validation
+ * - `INVALID_JSON` sentinel error when text is missing, malformed JSON, fails
+ *   schema validation, or references page numbers beyond `totalPages`
  */
-function parseGeminiResponse(response, { language, pageCount, allowedVaultKeys }) {
+function parseChunkResponse(response, { chunkPagesList, totalPages }) {
   const candidate = response && Array.isArray(response.candidates)
     ? response.candidates[0]
     : undefined;
@@ -169,28 +217,35 @@ function parseGeminiResponse(response, { language, pageCount, allowedVaultKeys }
     throw err;
   }
 
-  try {
-    return normalizeFormAnalysis(parsedJson, {
-      language,
-      pageCount,
-      allowedVaultKeys,
-    });
-  } catch {
+  const parsedResult = GeminiFormAnalysisSchema.safeParse(parsedJson);
+  if (!parsedResult.success) {
     const err = new Error('Gemini response failed schema validation');
     err.code = 'INVALID_JSON';
     throw err;
   }
+
+  const remapped = remapBatchRelativePages(parsedResult.data, chunkPagesList);
+  if (hasOutOfRangePage(remapped, totalPages)) {
+    const err = new Error('Gemini response referenced an out-of-range page number');
+    err.code = 'INVALID_JSON';
+    throw err;
+  }
+
+  return remapped;
 }
 
 /**
  * Creates a Gemini analysis service. Accepts injected `client`, `model`,
- * `timeoutMs`, and `retryDelayMs` for unit testing without real API calls.
+ * `timeoutMs`, `retryDelayMs`, and `concurrency` for unit testing without real
+ * API calls.
  */
 function createGeminiService(options = {}) {
   const model = options.model || config.geminiModel;
   const timeoutMs = options.timeoutMs !== undefined ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
   const retryDelayMs =
     options.retryDelayMs !== undefined ? options.retryDelayMs : DEFAULT_RETRY_DELAY_MS;
+  const concurrency =
+    options.concurrency !== undefined ? options.concurrency : DEFAULT_CHUNK_CONCURRENCY;
   let clientInstance = options.client || null;
 
   function getClient() {
@@ -200,19 +255,25 @@ function createGeminiService(options = {}) {
     return clientInstance;
   }
 
-  /**
-   * Sends uploaded blank form images (in order with page numbers) to Gemini
-   * using structured JSON output, retries once on temporary errors and once on
-   * invalid JSON, rejects truncated output, and returns `422 UNREADABLE_FORM`
-   * when no readable form fields are found.
-   *
-   * Never logs images, base64 data, API keys, prompts, or Gemini output.
-   */
-  async function analyzeFormPages({ pages, language, allowedVaultKeys, formHint }) {
-    const ai = getClient();
+  async function analyzeSingleChunk({
+    ai,
+    chunkPagesList,
+    totalPages,
+    language,
+    allowedVaultKeys,
+    formHint,
+    deadline,
+    parentSignal,
+  }) {
     const request = {
       model,
-      contents: buildAnalysisContents({ pages, language, allowedVaultKeys, formHint }),
+      contents: buildAnalysisContents({
+        pages: chunkPagesList,
+        totalPages,
+        language,
+        allowedVaultKeys,
+        formHint,
+      }),
       config: {
         systemInstruction: FORM_ANALYSIS_SYSTEM_PROMPT,
         responseMimeType: 'application/json',
@@ -220,7 +281,6 @@ function createGeminiService(options = {}) {
       },
     };
 
-    const deadline = Date.now() + timeoutMs;
     let tempRetriesLeft = MAX_TEMP_ERROR_RETRIES;
     let jsonRetriesLeft = MAX_INVALID_JSON_RETRIES;
 
@@ -229,9 +289,9 @@ function createGeminiService(options = {}) {
       let response;
 
       try {
-        response = await callWithTimeout(ai, request, remainingMs);
+        response = await callWithTimeout(ai, request, remainingMs, parentSignal);
       } catch (err) {
-        if (err.code === 'AI_TIMEOUT') {
+        if (err.code === 'AI_TIMEOUT' || err.code === 'BATCH_CANCELLED') {
           throw err;
         }
 
@@ -249,12 +309,10 @@ function createGeminiService(options = {}) {
         );
       }
 
-      let normalized;
       try {
-        normalized = parseGeminiResponse(response, {
-          language,
-          pageCount: pages.length,
-          allowedVaultKeys,
+        return parseChunkResponse(response, {
+          chunkPagesList,
+          totalPages,
         });
       } catch (err) {
         if (err.code === 'INVALID_JSON') {
@@ -272,17 +330,70 @@ function createGeminiService(options = {}) {
         // AI_OUTPUT_TRUNCATED or non-STOP AI_SERVICE_ERROR
         throw err;
       }
-
-      if (normalized.sections.length === 0 || countTotalFields(normalized) === 0) {
-        throw createAppError(
-          422,
-          'UNREADABLE_FORM',
-          'The uploaded image(s) do not appear to contain a readable form. Please upload clear photos of a blank physical form.',
-        );
-      }
-
-      return normalized;
     }
+  }
+
+  /**
+   * Sends uploaded blank form images to Gemini using structured JSON output.
+   * Forms with more than 3 pages are analyzed in ordered groups of up to 3
+   * pages with limited concurrency and merged into one validated response.
+   * If any group fails, the entire request fails (never returns a partial guide).
+   *
+   * Never logs images, base64 data, API keys, prompts, or Gemini output.
+   */
+  async function analyzeFormPages({ pages, language, allowedVaultKeys, formHint }) {
+    const ai = getClient();
+    const totalPages = pages.length;
+    const chunks = chunkPages(pages, MAX_PAGES_PER_CHUNK);
+    const deadline = Date.now() + timeoutMs;
+
+    let chunkResults;
+    if (chunks.length === 1) {
+      const single = await analyzeSingleChunk({
+        ai,
+        chunkPagesList: chunks[0],
+        totalPages,
+        language,
+        allowedVaultKeys,
+        formHint,
+        deadline,
+      });
+      chunkResults = [single];
+    } else {
+      const groupController = new AbortController();
+      chunkResults = await runWithConcurrency(
+        chunks,
+        concurrency,
+        (chunkPagesList) =>
+          analyzeSingleChunk({
+            ai,
+            chunkPagesList,
+            totalPages,
+            language,
+            allowedVaultKeys,
+            formHint,
+            deadline,
+            parentSignal: groupController.signal,
+          }),
+        () => groupController.abort(),
+      );
+    }
+
+    const merged = mergeFormAnalyses(chunkResults, {
+      language,
+      pageCount: totalPages,
+      allowedVaultKeys,
+    });
+
+    if (merged.sections.length === 0 || countTotalFields(merged) === 0) {
+      throw createAppError(
+        422,
+        'UNREADABLE_FORM',
+        'The uploaded image(s) do not appear to contain a readable form. Please upload clear photos of a blank physical form.',
+      );
+    }
+
+    return merged;
   }
 
   return { analyzeFormPages };

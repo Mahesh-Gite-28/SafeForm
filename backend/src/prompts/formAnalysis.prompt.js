@@ -63,11 +63,16 @@ You must analyze every uploaded page before producing the final output.`;
  * Builds the `contents` array sent to Gemini with page images in exact order
  * and explicit 1-based page numbers. Never includes personal Vault values.
  */
-function buildAnalysisContents({ pages, language, allowedVaultKeys, formHint }) {
+function buildAnalysisContents({ pages, language, allowedVaultKeys, formHint, totalPages }) {
   const languageName = LANGUAGE_NAMES[language] || language;
+  const pageNumbers = pages.map((page, i) => page.pageNumber || i + 1);
+  const fullPageCount = totalPages || pages.length;
+
   const headerLines = [
     `Explanation language: ${languageName} (${language}).`,
-    `Total pages attached: ${pages.length}.`,
+    `Total pages in the complete form: ${fullPageCount}.`,
+    `Pages included in this batch: ${pageNumbers.join(', ')}.`,
+    `Use the exact page number shown before each image (for example, Page ${pageNumbers[0]} -> page_number: ${pageNumbers[0]}).`,
     `Approved Vault key identifiers (key names only, no values): ${JSON.stringify(allowedVaultKeys)}.`,
   ];
 
@@ -81,7 +86,7 @@ function buildAnalysisContents({ pages, language, allowedVaultKeys, formHint }) 
 
   for (let i = 0; i < pages.length; i += 1) {
     const page = pages[i];
-    const pageNumber = page.pageNumber || i + 1;
+    const pageNumber = pageNumbers[i];
     contents.push({ text: `Page ${pageNumber}:` });
     contents.push({
       inlineData: {
