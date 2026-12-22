@@ -56,7 +56,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const resetVault = useCallback(() => {
-    setVault({ ...mockVault });
+    setVault({});
     setCustomFields([]);
     setCustomSections([]);
   }, []);

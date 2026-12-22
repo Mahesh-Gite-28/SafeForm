@@ -59,8 +59,7 @@ export default function SettingsScreen() {
   const { clearPages } = useUpload();
   const { clearHistory } = useHistory();
   const { clearDocuments } = useDocuments();
-  const { lockEnabled, isBiometricAvailable, beginPinSetup, disableLock, clearLockData } =
-    useAppLock();
+  const { lockEnabled, isDeviceAuthAvailable, enableLock, disableLock } = useAppLock();
 
   const appVersion = Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? 'Unknown';
 
@@ -70,14 +69,14 @@ export default function SettingsScreen() {
     clearDocuments();
     clearPages();
     resetSettings();
-    void clearLockData();
+    void disableLock();
     Alert.alert('Local data cleared', 'All in-memory SafeForm data on this device has been reset.');
   };
 
   const confirmDisableLock = () => {
     Alert.alert(
       'Disable App Lock?',
-      'SafeForm will no longer ask for your PIN when you open it.',
+      'SafeForm will no longer ask you to unlock with your device when you open it.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Disable', style: 'destructive', onPress: () => void disableLock() },
@@ -107,33 +106,36 @@ export default function SettingsScreen() {
               <Text style={styles.cardTitle}>App Lock</Text>
               <Text style={styles.cardBody}>
                 {lockEnabled
-                  ? 'SafeForm asks for your PIN or biometrics each time you open it.'
-                  : 'Require a 4-digit PIN to open SafeForm on this device.'}
+                  ? 'SafeForm asks you to unlock with your device each time you open it.'
+                  : 'Require your device fingerprint, face or passcode to open SafeForm.'}
               </Text>
             </View>
             <Badge label={lockEnabled ? 'On' : 'Off'} variant={lockEnabled ? 'success' : 'neutral'} />
           </View>
           {lockEnabled ? (
-            <View style={styles.lockActions}>
-              <Button
-                title="Change PIN"
-                variant="secondary"
-                onPress={beginPinSetup}
-                style={styles.flex}
-              />
-              <Button
-                title="Disable App Lock"
-                variant="secondary"
-                onPress={confirmDisableLock}
-                style={styles.flex}
-              />
-            </View>
+            <Button title="Disable App Lock" variant="secondary" onPress={confirmDisableLock} />
           ) : (
-            <Button title="Enable App Lock" onPress={beginPinSetup} />
+            <Button
+              title="Enable App Lock"
+              onPress={() => void enableLock()}
+              disabled={!isDeviceAuthAvailable}
+            />
           )}
-          {isBiometricAvailable ? (
-            <Text style={styles.cardFootnote}>Biometric unlock is available on this device.</Text>
-          ) : null}
+          {lockEnabled ? (
+            <Text style={styles.cardFootnote}>
+              Unlocking is handled by your device. SafeForm never sees or stores your PIN, pattern
+              or biometrics.
+            </Text>
+          ) : isDeviceAuthAvailable ? (
+            <Text style={styles.cardFootnote}>
+              Uses your device biometrics or screen lock — SafeForm never stores a PIN of its own.
+            </Text>
+          ) : (
+            <Text style={styles.cardFootnote}>
+              Set up a screen lock (fingerprint, face, PIN, pattern or password) on this device to
+              use App Lock.
+            </Text>
+          )}
         </View>
       </Card>
 
@@ -234,10 +236,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.md,
-  },
-  lockActions: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
   },
   cardFootnote: {
     fontSize: FontSize.xs,

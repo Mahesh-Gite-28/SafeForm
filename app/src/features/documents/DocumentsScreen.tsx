@@ -10,6 +10,7 @@ import { startActivityAsync } from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
   KeyboardAvoidingView,
@@ -140,7 +141,7 @@ function Chip({ label, selected, onPress }: ChipProps) {
 }
 
 export default function DocumentsScreen() {
-  const { documents, addDocument, deleteDocument } = useDocuments();
+  const { documents, isLoading, addDocument, deleteDocument } = useDocuments();
   const [filter, setFilter] = useState<DocumentFilter>('all');
   const [pending, setPending] = useState<PendingDocument | null>(null);
   const [title, setTitle] = useState('');
@@ -391,7 +392,14 @@ export default function DocumentsScreen() {
         </View>
       ) : null}
 
-      {filteredDocuments.length === 0 ? (
+      {isLoading ? (
+        <Card>
+          <View style={styles.emptyState}>
+            <ActivityIndicator color={Colors.primary} />
+            <Text style={styles.cardBody}>Loading your documents…</Text>
+          </View>
+        </Card>
+      ) : filteredDocuments.length === 0 ? (
         <Card>
           <View style={styles.emptyState}>
             <Ionicons name="folder-open-outline" size={28} color={Colors.textMuted} />

@@ -386,8 +386,8 @@ export default function UploadScreen() {
 
       <View style={styles.privacy}>
         <Text style={styles.privacyText}>
-          Only the blank form images and selected language are sent for AI analysis. Your encrypted
-          vault data stays on this device and is never uploaded.
+          Only the blank form images and selected language are sent for AI analysis. Your Vault
+          data stays on this device and is never uploaded.
         </Text>
         <Text style={styles.privacyText}>
           After AI responds, matching saved values happens locally on this device.

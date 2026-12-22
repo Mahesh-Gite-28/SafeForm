@@ -42,6 +42,8 @@ export type NewDocumentInput = {
 
 type DocumentsContextValue = {
   documents: LocalDocument[];
+  /** True until the stored documents have been read from the manifest. */
+  isLoading: boolean;
   addDocument: (input: NewDocumentInput) => Promise<void>;
   deleteDocument: (id: string) => void;
   clearDocuments: () => void;
@@ -133,8 +135,8 @@ export function DocumentsProvider({ children }: { children: ReactNode }) {
   }, [documents]);
 
   const value = useMemo<DocumentsContextValue>(
-    () => ({ documents, addDocument, deleteDocument, clearDocuments }),
-    [documents, addDocument, deleteDocument, clearDocuments],
+    () => ({ documents, isLoading: !hydrated, addDocument, deleteDocument, clearDocuments }),
+    [documents, hydrated, addDocument, deleteDocument, clearDocuments],
   );
 
   return <DocumentsContext.Provider value={value}>{children}</DocumentsContext.Provider>;

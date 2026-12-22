@@ -616,7 +616,7 @@ export default function EditVaultScreen() {
           <View style={styles.privacyStrip}>
             <Ionicons name="lock-closed-outline" size={16} color={Colors.textSecondary} />
             <Text style={styles.privacyText}>
-              Encrypted locally on this device. Vault details are never sent to AI servers.
+              Stored locally on this device. Vault details are not sent to AI servers.
             </Text>
           </View>
         </ScrollView>

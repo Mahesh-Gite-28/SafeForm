@@ -103,7 +103,7 @@ export default function HomeScreen() {
       <View style={styles.greeting}>
         <Text style={styles.greetingTitle}>{greeting}</Text>
         <Text style={styles.greetingSubtitle}>
-          Complete your encrypted vault details for a better experience.
+          Complete your Vault details for a better experience.
         </Text>
       </View>
 

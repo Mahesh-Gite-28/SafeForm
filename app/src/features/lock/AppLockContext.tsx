@@ -13,8 +13,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { useSettings, type AutoLockTimeout } from '@/features/settings/SettingsContext';
 
-/** Storage keys for the PIN and the lock preference. */
-const PIN_KEY = 'safeform.appLock.pin';
+/** Storage key for the lock preference. No PIN is ever collected or stored. */
 const ENABLED_KEY = 'safeform.appLock.enabled';
 
 /** How long the app may stay in the background before it locks again. */
@@ -81,57 +80,73 @@ async function deleteLockValue(key: string): Promise<void> {
   memoryStore.delete(key);
 }
 
+/** Whether the device has any enrolled unlock method (biometric or passcode). */
+async function hasDeviceAuth(): Promise<boolean> {
+  try {
+    const level = await LocalAuthentication.getEnrolledLevelAsync();
+    return level !== LocalAuthentication.SecurityLevel.NONE;
+  } catch {
+    return false;
+  }
+}
+
 type AppLockContextValue = {
   /** True while the lock gate must cover the app. */
   isLocked: boolean;
-  /** True once a PIN exists on this device. */
-  hasPin: boolean;
   /** True when App Lock is switched on. */
   lockEnabled: boolean;
-  /** True while the gate is collecting a new PIN. */
-  isSettingPin: boolean;
-  isBiometricAvailable: boolean;
+  /** True when the device has biometrics or a passcode SafeForm can verify. */
+  isDeviceAuthAvailable: boolean;
   autoLockTimeout: AutoLockTimeout;
   isReady: boolean;
-  setPin: (pin: string) => Promise<void>;
-  verifyPin: (pin: string) => Promise<boolean>;
-  unlockWithBiometric: () => Promise<boolean>;
+  /** Prompt the OS to verify the user (biometric or device passcode). */
+  unlock: () => Promise<boolean>;
+  /** Turn App Lock on. */
+  enableLock: () => Promise<void>;
+  /** Turn App Lock off and forget the preference. */
   disableLock: () => Promise<void>;
-  clearLockData: () => Promise<void>;
+  /** Lock the app right now. */
   lockNow: () => void;
-  beginPinSetup: () => void;
-  cancelPinSetup: () => void;
 };
 
 const AppLockContext = createContext<AppLockContextValue | null>(null);
 
-/** Holds the App Lock state and the PIN, kept in secure storage when possible. */
+/**
+ * Holds the App Lock state. SafeForm never collects or stores a PIN or pattern
+ * of its own: unlocking is delegated to the OS via `expo-local-authentication`,
+ * which verifies the device biometrics or the device passcode.
+ */
 export function AppLockProvider({ children }: { children: ReactNode }) {
   const { autoLockTimeout } = useSettings();
 
-  const [pin, setPinValue] = useState<string | null>(null);
   const [lockEnabled, setLockEnabled] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
-  const [isSettingPin, setIsSettingPin] = useState(false);
-  const [isBiometricAvailable, setIsBiometricAvailable] = useState(false);
+  const [isDeviceAuthAvailable, setIsDeviceAuthAvailable] = useState(false);
   const [isReady, setIsReady] = useState(false);
 
-  // Restore the stored PIN and preference once per launch.
+  // Restore the lock preference and detect the device auth level once per launch.
   useEffect(() => {
     let active = true;
 
     void (async () => {
-      const [storedPin, storedEnabled] = await Promise.all([
-        readLockValue(PIN_KEY),
+      const [storedEnabled, authAvailable] = await Promise.all([
         readLockValue(ENABLED_KEY),
+        hasDeviceAuth(),
       ]);
 
       if (!active) {
         return;
       }
 
-      const enabled = storedPin !== null && storedEnabled === 'true';
-      setPinValue(storedPin);
+      const enabled = storedEnabled === 'true' && authAvailable;
+
+      // If the device lock was removed, forget the stale preference so the app
+      // can never end up locked with no way to verify the user.
+      if (storedEnabled === 'true' && !authAvailable) {
+        void deleteLockValue(ENABLED_KEY);
+      }
+
+      setIsDeviceAuthAvailable(authAvailable);
       setLockEnabled(enabled);
       setIsLocked(enabled);
       setIsReady(true);
@@ -142,53 +157,28 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Detect whether biometric authentication can be offered.
+  // Lock again when the app leaves the foreground longer than the chosen timeout.
   useEffect(() => {
-    let active = true;
-
-    void (async () => {
-      try {
-        const [hasHardware, enrolled] = await Promise.all([
-          LocalAuthentication.hasHardwareAsync(),
-          LocalAuthentication.isEnrolledAsync(),
-        ]);
-
-        if (active) {
-          setIsBiometricAvailable(hasHardware && enrolled);
-        }
-      } catch {
-        if (active) {
-          setIsBiometricAvailable(false);
-        }
-      }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Lock again when the app returns from the background after the chosen timeout.
-  useEffect(() => {
-    if (!isReady || !lockEnabled || pin === null) {
+    if (!isReady || !lockEnabled) {
       return;
     }
 
     const timeoutMs = AUTO_LOCK_MS[autoLockTimeout];
-    let backgroundedAt: number | null = null;
+    let leftForegroundAt: number | null = null;
 
     const subscription = AppState.addEventListener('change', (next: AppStateStatus) => {
-      if (next === 'background') {
-        backgroundedAt = Date.now();
+      if (next === 'background' || next === 'inactive') {
+        if (leftForegroundAt === null) {
+          leftForegroundAt = Date.now();
+        }
         return;
       }
 
-      if (next === 'active' && backgroundedAt !== null) {
-        const elapsed = Date.now() - backgroundedAt;
-        backgroundedAt = null;
+      if (next === 'active' && leftForegroundAt !== null) {
+        const elapsed = Date.now() - leftForegroundAt;
+        leftForegroundAt = null;
 
         if (timeoutMs !== null && elapsed >= timeoutMs) {
-          setIsSettingPin(false);
           setIsLocked(true);
         }
       }
@@ -197,42 +187,20 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     return () => {
       subscription.remove();
     };
-  }, [isReady, lockEnabled, pin, autoLockTimeout]);
+  }, [isReady, lockEnabled, autoLockTimeout]);
 
-  const setPin = useCallback(async (value: string) => {
-    await writeLockValue(PIN_KEY, value);
-    await writeLockValue(ENABLED_KEY, 'true');
-    setPinValue(value);
-    setLockEnabled(true);
-    setIsSettingPin(false);
-    setIsLocked(false);
-  }, []);
-
-  const verifyPin = useCallback(async (value: string) => {
-    const stored = await readLockValue(PIN_KEY);
-
-    if (stored === null || stored !== value) {
-      return false;
-    }
-
-    setIsSettingPin(false);
-    setIsLocked(false);
-    return true;
-  }, []);
-
-  const unlockWithBiometric = useCallback(async () => {
+  const unlock = useCallback(async () => {
     try {
       const result = await LocalAuthentication.authenticateAsync({
         promptMessage: 'Unlock SafeForm',
         cancelLabel: 'Cancel',
-        disableDeviceFallback: true,
+        disableDeviceFallback: false,
       });
 
       if (!result.success) {
         return false;
       }
 
-      setIsSettingPin(false);
       setIsLocked(false);
       return true;
     } catch {
@@ -240,69 +208,48 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const clearLockData = useCallback(async () => {
-    await Promise.all([deleteLockValue(PIN_KEY), deleteLockValue(ENABLED_KEY)]);
-    setPinValue(null);
-    setLockEnabled(false);
-    setIsSettingPin(false);
+  const enableLock = useCallback(async () => {
+    await writeLockValue(ENABLED_KEY, 'true');
+    setLockEnabled(true);
     setIsLocked(false);
   }, []);
 
-  const disableLock = clearLockData;
+  const disableLock = useCallback(async () => {
+    await deleteLockValue(ENABLED_KEY);
+    setLockEnabled(false);
+    setIsLocked(false);
+  }, []);
 
   const lockNow = useCallback(() => {
-    if (!lockEnabled || pin === null) {
+    if (!lockEnabled) {
       return;
     }
 
-    setIsSettingPin(false);
     setIsLocked(true);
-  }, [lockEnabled, pin]);
-
-  const beginPinSetup = useCallback(() => {
-    setIsSettingPin(true);
-    setIsLocked(true);
-  }, []);
-
-  const cancelPinSetup = useCallback(() => {
-    setIsSettingPin(false);
-    setIsLocked(false);
-  }, []);
+  }, [lockEnabled]);
 
   const value = useMemo<AppLockContextValue>(
     () => ({
       isLocked,
-      hasPin: pin !== null,
       lockEnabled,
-      isSettingPin,
-      isBiometricAvailable,
+      isDeviceAuthAvailable,
       autoLockTimeout,
       isReady,
-      setPin,
-      verifyPin,
-      unlockWithBiometric,
+      unlock,
+      enableLock,
       disableLock,
-      clearLockData,
       lockNow,
-      beginPinSetup,
-      cancelPinSetup,
     }),
     [
       isLocked,
-      pin,
       lockEnabled,
-      isSettingPin,
-      isBiometricAvailable,
+      isDeviceAuthAvailable,
       autoLockTimeout,
       isReady,
-      setPin,
-      verifyPin,
-      unlockWithBiometric,
+      unlock,
+      enableLock,
       disableLock,
-      clearLockData,
       lockNow,
-      beginPinSetup,
-      cancelPinSetup,
     ],
   );
 
