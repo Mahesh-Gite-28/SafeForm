@@ -32,6 +32,14 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "SafeForm needs access to your photos to upload blank form images.",
+          "cameraPermission": "SafeForm needs access to your camera to photograph blank forms.",
+          "microphonePermission": false
+        }
       ]
     ],
     "experiments": {
