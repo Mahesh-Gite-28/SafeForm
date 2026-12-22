@@ -8,6 +8,7 @@ import { Card } from '@/components/card';
 import { Header } from '@/components/header';
 import { Screen } from '@/components/screen';
 import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
+import { useAnalysis } from '@/features/analysis/AnalysisContext';
 import { useUpload, type UploadLanguage } from '@/features/upload/UploadContext';
 import {
   ANALYSIS_DELAY_MS,
@@ -35,6 +36,7 @@ type Status = 'loading' | 'success' | 'error';
 
 export default function AnalysisScreen() {
   const { pages, language } = useUpload();
+  const { setAnalysis } = useAnalysis();
   const [status, setStatus] = useState<Status>('loading');
   const [stepIndex, setStepIndex] = useState(0);
   const [errorMessage, setErrorMessage] = useState(
@@ -52,8 +54,9 @@ export default function AnalysisScreen() {
     setStatus('loading');
 
     analyzeForm(pages, language, { signal: controller.signal, simulateError })
-      .then(() => {
+      .then((result) => {
         if (!controller.signal.aborted) {
+          setAnalysis(result);
           setStepIndex(STEPS.length);
           setStatus('success');
         }
@@ -69,7 +72,7 @@ export default function AnalysisScreen() {
         );
         setStatus('error');
       });
-  }, [pages, language, simulateError]);
+  }, [pages, language, simulateError, setAnalysis]);
 
   // Run the analysis on mount and abort any in-flight request on unmount.
   useEffect(() => {
