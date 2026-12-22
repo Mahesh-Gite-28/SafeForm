@@ -9,7 +9,12 @@ import { Header } from '@/components/header';
 import { Screen } from '@/components/screen';
 import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
 import { useUpload, type UploadLanguage } from '@/features/upload/UploadContext';
-import { ANALYSIS_DELAY_MS, analyzeForm } from '@/services/analysisService';
+import {
+  ANALYSIS_DELAY_MS,
+  AnalysisError,
+  analyzeForm,
+  isAnalysisCancelled,
+} from '@/services/analysisService';
 
 /** Ordered processing steps shown while the analysis runs. */
 const STEPS = [
@@ -32,6 +37,9 @@ export default function AnalysisScreen() {
   const { pages, language } = useUpload();
   const [status, setStatus] = useState<Status>('loading');
   const [stepIndex, setStepIndex] = useState(0);
+  const [errorMessage, setErrorMessage] = useState(
+    'Something went wrong while analyzing your form. Please check your connection and try again.',
+  );
   const [simulateError, setSimulateError] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -50,10 +58,16 @@ export default function AnalysisScreen() {
           setStatus('success');
         }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setStatus('error');
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || isAnalysisCancelled(error)) {
+          return;
         }
+        setErrorMessage(
+          error instanceof AnalysisError
+            ? error.message
+            : 'Something went wrong while analyzing your form. Please check your connection and try again.',
+        );
+        setStatus('error');
       });
   }, [pages, language, simulateError]);
 
@@ -127,10 +141,7 @@ export default function AnalysisScreen() {
         <Card>
           <View style={styles.errorBlock}>
             <Text style={styles.errorTitle}>Analysis failed</Text>
-            <Text style={styles.errorText}>
-              Something went wrong while analyzing your form. Please check your connection and try
-              again.
-            </Text>
+            <Text style={styles.errorText}>{errorMessage}</Text>
           </View>
         </Card>
       ) : (
