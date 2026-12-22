@@ -168,6 +168,11 @@ function validateAnalyzeForm(req, _res, next) {
   }
 
   req.validated = {
+    pages: files.map((file, index) => ({
+      pageNumber: index + 1,
+      mimeType: file.mimetype,
+      buffer: file.buffer,
+    })),
     pageCount: files.length,
     language: languageResult.data,
     allowedVaultKeys,

@@ -4,7 +4,93 @@ const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
 const request = require('supertest');
 
+const { FinishReason } = require('@google/genai');
+
 const { createApp } = require('../server');
+const { createGeminiService } = require('../src/services/geminiService');
+
+function makeMockRawGeminiOutput() {
+  return {
+    form_title: 'Mocked Gemini Form',
+    sections: [
+      {
+        section_title: 'A. APPLICANT DETAILS',
+        fields: [
+          {
+            label: 'Full Name of Applicant',
+            page_number: 1,
+            field_type: 'text',
+            vault_key: 'full_name',
+            explanation: 'Enter your full name.',
+            required: true,
+            office_use_only: false,
+            leave_blank: false,
+            checkbox_options: [],
+            format_hint: null,
+            confidence: 0.95,
+            source_evidence: 'Page 1',
+          },
+          {
+            label: 'Date of Birth',
+            page_number: 1,
+            field_type: 'date',
+            vault_key: 'dob',
+            explanation: 'Write your date of birth.',
+            required: true,
+            office_use_only: false,
+            leave_blank: false,
+            checkbox_options: [],
+            format_hint: 'DD/MM/YYYY',
+            confidence: 0.95,
+            source_evidence: 'Page 1',
+          },
+          {
+            label: 'For Office Use Only',
+            page_number: 1,
+            field_type: 'text',
+            vault_key: null,
+            explanation: 'Leave blank.',
+            required: false,
+            office_use_only: true,
+            leave_blank: true,
+            checkbox_options: [],
+            format_hint: null,
+            confidence: 0.99,
+            source_evidence: 'Page 1',
+          },
+        ],
+      },
+    ],
+    supporting_documents: [
+      {
+        document_name: 'ID Proof',
+        status: 'not_specified',
+        reason: 'Mocked doc.',
+        submission_type: null,
+        source_page: 1,
+      },
+    ],
+    warnings: [],
+  };
+}
+
+function createTestApp(geminiImpl) {
+  const client = {
+    models: {
+      generateContent: async (req) => {
+        if (geminiImpl) {
+          return geminiImpl(req);
+        }
+        return {
+          text: JSON.stringify(makeMockRawGeminiOutput()),
+          candidates: [{ finishReason: FinishReason.STOP }],
+        };
+      },
+    },
+  };
+  const service = createGeminiService({ client, retryDelayMs: 0 });
+  return createApp({ analyzeFormFn: service.analyzeFormPages });
+}
 
 // Minimal valid magic-byte buffers held purely in memory.
 function makeJpegBuffer(extraBytes = 16) {
@@ -35,7 +121,7 @@ describe('GET /health', () => {
 
 describe('POST /api/analyze-form', () => {
   it('accepts a valid single JPG upload and returns the FormAnalysis sample shape', async () => {
-    const res = await request(createApp())
+    const res = await request(createTestApp())
       .post('/api/analyze-form')
       .field('language', 'en')
       .field('allowed_vault_keys', JSON.stringify(['full_name', 'dob']))
@@ -93,7 +179,7 @@ describe('POST /api/analyze-form', () => {
   });
 
   it('accepts multiple mixed JPG/PNG pages with hi language and valid form_hint', async () => {
-    const res = await request(createApp())
+    const res = await request(createTestApp())
       .post('/api/analyze-form')
       .field('language', 'hi')
       .field('allowed_vault_keys', JSON.stringify(['full_name', 'unknown_key']))
@@ -112,7 +198,7 @@ describe('POST /api/analyze-form', () => {
   });
 
   it('accepts mr language and empty allowed_vault_keys array', async () => {
-    const res = await request(createApp())
+    const res = await request(createTestApp())
       .post('/api/analyze-form')
       .field('language', 'mr')
       .field('allowed_vault_keys', '[]')
@@ -126,7 +212,7 @@ describe('POST /api/analyze-form', () => {
   });
 
   it('accepts the maximum of 10 pages', async () => {
-    const req = request(createApp())
+    const req = request(createTestApp())
       .post('/api/analyze-form')
       .field('language', 'en')
       .field('allowed_vault_keys', '["full_name"]');
@@ -316,7 +402,7 @@ describe('POST /api/analyze-form', () => {
   });
 
   it('rate limits POST /api/analyze-form to 5 requests per minute per IP (429)', async () => {
-    const app = createApp();
+    const app = createTestApp();
 
     for (let i = 1; i <= 5; i += 1) {
       const ok = await request(app)
@@ -339,5 +425,60 @@ describe('POST /api/analyze-form', () => {
     const health = await request(app).get('/health');
     assert.equal(health.status, 200);
     assert.deepStrictEqual(health.body, { success: true });
+  });
+
+  it('returns 422 UNREADABLE_FORM through HTTP when Gemini finds no readable fields', async () => {
+    const app = createTestApp(() => ({
+      text: JSON.stringify({
+        form_title: 'Unreadable',
+        sections: [],
+        supporting_documents: [],
+        warnings: ['Image is not a form.'],
+      }),
+      candidates: [{ finishReason: FinishReason.STOP }],
+    }));
+
+    const res = await request(app)
+      .post('/api/analyze-form')
+      .field('language', 'en')
+      .field('allowed_vault_keys', '[]')
+      .attach('pages', makeJpegBuffer(), { filename: 'p1.jpg', contentType: 'image/jpeg' });
+
+    assert.equal(res.status, 422);
+    assertErrorEnvelope(res.body, 'UNREADABLE_FORM');
+  });
+
+  it('returns 502 AI_OUTPUT_TRUNCATED through HTTP when Gemini hits MAX_TOKENS', async () => {
+    const app = createTestApp(() => ({
+      text: JSON.stringify(makeMockRawGeminiOutput()),
+      candidates: [{ finishReason: FinishReason.MAX_TOKENS }],
+    }));
+
+    const res = await request(app)
+      .post('/api/analyze-form')
+      .field('language', 'en')
+      .field('allowed_vault_keys', '[]')
+      .attach('pages', makeJpegBuffer(), { filename: 'p1.jpg', contentType: 'image/jpeg' });
+
+    assert.equal(res.status, 502);
+    assertErrorEnvelope(res.body, 'AI_OUTPUT_TRUNCATED');
+  });
+
+  it('returns 504 AI_TIMEOUT through HTTP when Gemini times out', async () => {
+    const timeoutService = createGeminiService({
+      client: { models: { generateContent: () => new Promise(() => {}) } },
+      timeoutMs: 25,
+      retryDelayMs: 0,
+    });
+    const app = createApp({ analyzeFormFn: timeoutService.analyzeFormPages });
+
+    const res = await request(app)
+      .post('/api/analyze-form')
+      .field('language', 'en')
+      .field('allowed_vault_keys', '[]')
+      .attach('pages', makeJpegBuffer(), { filename: 'p1.jpg', contentType: 'image/jpeg' });
+
+    assert.equal(res.status, 504);
+    assertErrorEnvelope(res.body, 'AI_TIMEOUT');
   });
 });

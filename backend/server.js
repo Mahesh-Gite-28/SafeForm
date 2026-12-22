@@ -12,7 +12,7 @@ const { notFoundHandler, errorHandler } = require('./src/middleware/errorHandler
  * Creates a fresh Express application instance (used both for the live server
  * and for isolated integration tests with independent rate-limiter stores).
  */
-function createApp() {
+function createApp(options = {}) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -22,7 +22,7 @@ function createApp() {
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: false }));
 
-  app.use(createRoutes());
+  app.use(createRoutes(options));
 
   // 404 handler must come after all routes, the error handler last of all.
   app.use(notFoundHandler);
