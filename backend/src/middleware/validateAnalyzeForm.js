@@ -4,11 +4,11 @@ const { z } = require('zod');
 
 const config = require('../config');
 const { filterAllowedVaultKeys } = require('../config/vaultKeys');
+const { SUPPORTED_LANGUAGES } = require('../schemas');
 const { createAppError } = require('../utils/appError');
 const { detectImageMimeType } = require('../utils/imageSignature');
 const { MAX_FILE_BYTES } = require('./upload');
 
-const SUPPORTED_LANGUAGES = ['en', 'hi', 'mr'];
 const MAX_FORM_HINT_LENGTH = 100;
 
 const languageSchema = z.enum(SUPPORTED_LANGUAGES);

@@ -1,88 +1,82 @@
 'use strict';
 
+const { normalizeFormAnalysis } = require('../schemas');
+
+const SAMPLE_GEMINI_OUTPUT = {
+  form_title: 'Sample Form (Stub Response)',
+  sections: [
+    {
+      section_title: 'A. APPLICANT DETAILS',
+      fields: [
+        {
+          label: 'Full Name of Applicant',
+          page_number: 1,
+          field_type: 'text',
+          vault_key: 'full_name',
+          explanation: 'Enter your full name as it appears on your official identity document.',
+          required: true,
+          office_use_only: false,
+          leave_blank: false,
+          checkbox_options: [],
+          format_hint: 'Block letters recommended',
+          confidence: 0.95,
+          source_evidence: 'Sample stub field (no Gemini analysis performed)',
+        },
+        {
+          label: 'Date of Birth',
+          page_number: 1,
+          field_type: 'date',
+          vault_key: 'dob',
+          explanation: 'Write your date of birth in DD/MM/YYYY format.',
+          required: true,
+          office_use_only: false,
+          leave_blank: false,
+          checkbox_options: [],
+          format_hint: 'DD/MM/YYYY',
+          confidence: 0.95,
+          source_evidence: 'Sample stub field (no Gemini analysis performed)',
+        },
+        {
+          label: 'For Office Use Only',
+          page_number: 1,
+          field_type: 'text',
+          vault_key: null,
+          explanation: 'Leave this field blank. It will be filled by the concerned office.',
+          required: false,
+          office_use_only: true,
+          leave_blank: true,
+          checkbox_options: [],
+          format_hint: null,
+          confidence: 0.99,
+          source_evidence: 'Sample stub field (no Gemini analysis performed)',
+        },
+      ],
+    },
+  ],
+  supporting_documents: [
+    {
+      document_name: 'Sample Supporting Document',
+      status: 'not_specified',
+      reason: 'Stub response only. Real document requirements will be extracted in Step 4.',
+      submission_type: null,
+      source_page: 1,
+    },
+  ],
+  warnings: [
+    'This is a fixed sample response from Step 2. Gemini analysis is not enabled yet.',
+  ],
+};
+
 /**
- * Returns a fixed sample FormAnalysis payload matching `app/src/types/form.ts`.
- * No Gemini call is made in Step 2, and no response payload is logged.
+ * Returns a fixed sample FormAnalysis payload normalized through the Step 3
+ * response contract. No Gemini call is made and no response payload is logged.
  */
 function buildSampleAnalysis({ language, pageCount, allowedVaultKeys }) {
-  const allowedSet = new Set(allowedVaultKeys);
-  const pickKey = (key) => (allowedSet.has(key) ? key : null);
-
-  return {
-    form_title: 'Sample Form (Stub Response)',
+  return normalizeFormAnalysis(SAMPLE_GEMINI_OUTPUT, {
     language,
-    page_count: pageCount,
-    sections: [
-      {
-        section_id: 'section_a',
-        section_title: 'A. APPLICANT DETAILS',
-        section_order: 1,
-        fields: [
-          {
-            field_id: 'field_001',
-            label: 'Full Name of Applicant',
-            field_order: 1,
-            page_number: 1,
-            field_type: 'text',
-            vault_key: pickKey('full_name'),
-            explanation: 'Enter your full name as it appears on your official identity document.',
-            required: true,
-            office_use_only: false,
-            leave_blank: false,
-            checkbox_options: [],
-            format_hint: 'Block letters recommended',
-            confidence: 0.95,
-            source_evidence: 'Sample stub field (no Gemini analysis performed)',
-          },
-          {
-            field_id: 'field_002',
-            label: 'Date of Birth',
-            field_order: 2,
-            page_number: 1,
-            field_type: 'date',
-            vault_key: pickKey('dob'),
-            explanation: 'Write your date of birth in DD/MM/YYYY format.',
-            required: true,
-            office_use_only: false,
-            leave_blank: false,
-            checkbox_options: [],
-            format_hint: 'DD/MM/YYYY',
-            confidence: 0.95,
-            source_evidence: 'Sample stub field (no Gemini analysis performed)',
-          },
-          {
-            field_id: 'field_003',
-            label: 'For Office Use Only',
-            field_order: 3,
-            page_number: 1,
-            field_type: 'text',
-            vault_key: null,
-            explanation: 'Leave this field blank. It will be filled by the concerned office.',
-            required: false,
-            office_use_only: true,
-            leave_blank: true,
-            checkbox_options: [],
-            format_hint: null,
-            confidence: 0.99,
-            source_evidence: 'Sample stub field (no Gemini analysis performed)',
-          },
-        ],
-      },
-    ],
-    supporting_documents: [
-      {
-        document_id: 'doc_001',
-        document_name: 'Sample Supporting Document',
-        status: 'not_specified',
-        reason: 'Stub response only. Real document requirements will be extracted in Step 4.',
-        submission_type: null,
-        source_page: 1,
-      },
-    ],
-    warnings: [
-      'This is a fixed sample response from Step 2. Gemini analysis is not enabled yet.',
-    ],
-  };
+    pageCount,
+    allowedVaultKeys,
+  });
 }
 
 /**
