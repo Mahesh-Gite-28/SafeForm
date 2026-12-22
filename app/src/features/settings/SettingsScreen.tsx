@@ -6,6 +6,7 @@ import { Card } from '@/components/card';
 import { Header } from '@/components/header';
 import { Screen } from '@/components/screen';
 import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
+import { useDocuments } from '@/features/documents/DocumentsContext';
 import { useHistory } from '@/features/history/HistoryContext';
 import {
   useSettings,
@@ -54,12 +55,14 @@ export default function SettingsScreen() {
   const { resetVault } = useVault();
   const { clearPages } = useUpload();
   const { clearHistory } = useHistory();
+  const { clearDocuments } = useDocuments();
 
   const appVersion = Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? 'Unknown';
 
   const handleClear = () => {
     resetVault();
     clearHistory();
+    clearDocuments();
     clearPages();
     resetSettings();
     Alert.alert('Local data cleared', 'All in-memory SafeForm data on this device has been reset.');
@@ -144,8 +147,8 @@ export default function SettingsScreen() {
           <View style={styles.stackXs}>
             <Text style={styles.cardTitle}>Clear local data</Text>
             <Text style={styles.cardBody}>
-              Removes your Vault details, analyzed forms, selected pages and settings from this
-              device.
+              Removes your Vault details, documents, analyzed forms, selected pages and settings
+              from this device.
             </Text>
           </View>
           <Pressable

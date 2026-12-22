@@ -45,6 +45,19 @@ export default function TabsLayout() {
           ),
         }}
       />
+      <Tabs.Screen
+        name="documents"
+        options={{
+          title: 'Documents',
+          tabBarIcon: ({ focused }) => (
+            <Ionicons
+              name={focused ? 'folder' : 'folder-outline'}
+              size={24}
+              color={focused ? Colors.primary : Colors.textMuted}
+            />
+          ),
+        }}
+      />
     </Tabs>
   );
 }

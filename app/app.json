@@ -40,7 +40,8 @@
           "cameraPermission": "SafeForm needs access to your camera to photograph blank forms.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,
