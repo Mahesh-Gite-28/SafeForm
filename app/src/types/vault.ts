@@ -137,3 +137,17 @@ export type CustomField = {
   value: string;
   description?: string;
 };
+
+/** A single field inside a user-defined custom section. */
+export type CustomSectionField = {
+  id: string;
+  label: string;
+  value: string;
+};
+
+/** A user-defined Vault section (e.g. "MahaDBT Scholarship") with its own fields. */
+export type CustomSection = {
+  id: string;
+  title: string;
+  fields: CustomSectionField[];
+};

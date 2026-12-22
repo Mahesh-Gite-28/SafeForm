@@ -1,1 +1,1 @@
-export { default } from '@/features/edit-vault/EditVaultScreen';
+export { default } from '@/features/vault/EditVaultScreen';

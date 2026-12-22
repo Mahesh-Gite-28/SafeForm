@@ -220,7 +220,7 @@ function CategoryCard({
 }
 
 export default function VaultScreen() {
-  const { vault, customFields } = useVault();
+  const { vault, customFields, customSections } = useVault();
   const [query, setQuery] = useState('');
   const [expandedCategory, setExpandedCategory] = useState<VaultCategory | null>(null);
 
@@ -335,10 +335,26 @@ export default function VaultScreen() {
             </Text>
           </View>
 
-          {customFields.length === 0 ? (
+          {customSections.length === 0 && customFields.length === 0 ? (
             <Text style={styles.customEmpty}>No custom sections yet.</Text>
           ) : (
             <View style={styles.fieldList}>
+              {customSections.map((section) => (
+                <View key={section.id} style={styles.customSection}>
+                  <Text style={styles.customSectionTitle}>{section.title}</Text>
+                  {section.fields.length === 0 ? (
+                    <Text style={styles.customEmpty}>No fields yet.</Text>
+                  ) : (
+                    section.fields.map((field) => (
+                      <View key={field.id} style={styles.fieldRow}>
+                        <Text style={styles.fieldLabel}>{field.label}</Text>
+                        <Text style={styles.fieldValue}>{field.value}</Text>
+                      </View>
+                    ))
+                  )}
+                </View>
+              ))}
+
               {customFields.map((field) => (
                 <View key={field.id} style={styles.fieldRow}>
                   <Text style={styles.fieldLabel}>{field.label}</Text>
@@ -488,5 +504,13 @@ const styles = StyleSheet.create({
   customEmpty: {
     fontSize: FontSize.sm,
     color: Colors.textMuted,
+  },
+  customSection: {
+    gap: Spacing.xs,
+  },
+  customSectionTitle: {
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Colors.textPrimary,
   },
 });
