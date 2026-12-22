@@ -1,9 +1,12 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { StyleSheet, View } from 'react-native';
 
 import { Colors } from '@/constants/theme';
 import { DocumentsProvider } from '@/features/documents/DocumentsContext';
 import { HistoryProvider } from '@/features/history/HistoryContext';
+import { AppLockGate } from '@/features/lock/AppLockScreen';
+import { AppLockProvider } from '@/features/lock/AppLockContext';
 import { SettingsProvider } from '@/features/settings/SettingsContext';
 import { UploadProvider } from '@/features/upload/UploadContext';
 import { VaultProvider } from '@/features/vault/VaultContext';
@@ -15,21 +18,26 @@ export default function RootLayout() {
         <UploadProvider>
           <HistoryProvider>
             <DocumentsProvider>
-              <StatusBar style="dark" />
-              <Stack
-                screenOptions={{
-                  headerShown: false,
-                  contentStyle: { backgroundColor: Colors.background },
-                }}>
-                <Stack.Screen name="(tabs)" />
-                <Stack.Screen name="edit-vault" />
-                <Stack.Screen name="upload" />
-                <Stack.Screen name="analysis" />
-                <Stack.Screen name="guide" />
-                <Stack.Screen name="history" />
-                <Stack.Screen name="settings" />
-                <Stack.Screen name="lock" />
-              </Stack>
+              <AppLockProvider>
+                <StatusBar style="dark" />
+                <View style={styles.root}>
+                  <Stack
+                    screenOptions={{
+                      headerShown: false,
+                      contentStyle: { backgroundColor: Colors.background },
+                    }}>
+                    <Stack.Screen name="(tabs)" />
+                    <Stack.Screen name="edit-vault" />
+                    <Stack.Screen name="upload" />
+                    <Stack.Screen name="analysis" />
+                    <Stack.Screen name="guide" />
+                    <Stack.Screen name="history" />
+                    <Stack.Screen name="settings" />
+                    <Stack.Screen name="lock" />
+                  </Stack>
+                  <AppLockGate />
+                </View>
+              </AppLockProvider>
             </DocumentsProvider>
           </HistoryProvider>
         </UploadProvider>
@@ -37,3 +45,10 @@ export default function RootLayout() {
     </SettingsProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+});

@@ -2,12 +2,15 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Badge } from '@/components/badge';
+import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Header } from '@/components/header';
 import { Screen } from '@/components/screen';
 import { Colors, FontSize, Radius, Spacing } from '@/constants/theme';
 import { useDocuments } from '@/features/documents/DocumentsContext';
 import { useHistory } from '@/features/history/HistoryContext';
+import { useAppLock } from '@/features/lock/AppLockContext';
 import {
   useSettings,
   type AutoLockTimeout,
@@ -56,6 +59,8 @@ export default function SettingsScreen() {
   const { clearPages } = useUpload();
   const { clearHistory } = useHistory();
   const { clearDocuments } = useDocuments();
+  const { lockEnabled, isBiometricAvailable, beginPinSetup, disableLock, clearLockData } =
+    useAppLock();
 
   const appVersion = Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? 'Unknown';
 
@@ -65,7 +70,19 @@ export default function SettingsScreen() {
     clearDocuments();
     clearPages();
     resetSettings();
+    void clearLockData();
     Alert.alert('Local data cleared', 'All in-memory SafeForm data on this device has been reset.');
+  };
+
+  const confirmDisableLock = () => {
+    Alert.alert(
+      'Disable App Lock?',
+      'SafeForm will no longer ask for your PIN when you open it.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Disable', style: 'destructive', onPress: () => void disableLock() },
+      ],
+    );
   };
 
   const confirmClear = () => {
@@ -82,6 +99,43 @@ export default function SettingsScreen() {
   return (
     <Screen>
       <Header title="Settings" showBack />
+
+      <Card>
+        <View style={styles.stack}>
+          <View style={styles.lockHeaderRow}>
+            <View style={styles.stackXs}>
+              <Text style={styles.cardTitle}>App Lock</Text>
+              <Text style={styles.cardBody}>
+                {lockEnabled
+                  ? 'SafeForm asks for your PIN or biometrics each time you open it.'
+                  : 'Require a 4-digit PIN to open SafeForm on this device.'}
+              </Text>
+            </View>
+            <Badge label={lockEnabled ? 'On' : 'Off'} variant={lockEnabled ? 'success' : 'neutral'} />
+          </View>
+          {lockEnabled ? (
+            <View style={styles.lockActions}>
+              <Button
+                title="Change PIN"
+                variant="secondary"
+                onPress={beginPinSetup}
+                style={styles.flex}
+              />
+              <Button
+                title="Disable App Lock"
+                variant="secondary"
+                onPress={confirmDisableLock}
+                style={styles.flex}
+              />
+            </View>
+          ) : (
+            <Button title="Enable App Lock" onPress={beginPinSetup} />
+          )}
+          {isBiometricAvailable ? (
+            <Text style={styles.cardFootnote}>Biometric unlock is available on this device.</Text>
+          ) : null}
+        </View>
+      </Card>
 
       <Card>
         <View style={styles.stack}>
@@ -174,6 +228,20 @@ const styles = StyleSheet.create({
   },
   stackXs: {
     gap: Spacing.xs,
+  },
+  lockHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+  },
+  lockActions: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  cardFootnote: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
   },
   cardTitle: {
     fontSize: FontSize.lg,
