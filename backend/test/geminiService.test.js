@@ -244,6 +244,40 @@ describe('geminiService', () => {
     assert.equal(calls.length, 1);
   });
 
+  it('fails fast with 429 AI_QUOTA_EXCEEDED (no retry) on a daily-quota 429', async () => {
+    const { client, calls } = createMockClient(() => {
+      const err = new Error(
+        '{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, requests per day limit exceeded on Free Tier.","status":"RESOURCE_EXHAUSTED"}}',
+      );
+      err.status = 429;
+      throw err;
+    });
+
+    const service = createGeminiService({ client, retryDelayMs: 0 });
+    await assert.rejects(
+      () => service.analyzeFormPages({ pages: makePages(2), language: 'en', allowedVaultKeys: [] }),
+      (err) => err.status === 429 && err.code === 'AI_QUOTA_EXCEEDED',
+    );
+    assert.equal(calls.length, 1);
+  });
+
+  it('still retries once on a per-minute 429 that is not a daily-quota error', async () => {
+    const { client, calls } = createMockClient(() => {
+      const err = new Error(
+        '{"error":{"code":429,"message":"Rate limit exceeded for this minute. Please retry in 30s.","status":"RESOURCE_EXHAUSTED"}}',
+      );
+      err.status = 429;
+      throw err;
+    });
+
+    const service = createGeminiService({ client, retryDelayMs: 0 });
+    await assert.rejects(
+      () => service.analyzeFormPages({ pages: makePages(2), language: 'en', allowedVaultKeys: [] }),
+      (err) => err.status === 502 && err.code === 'AI_SERVICE_ERROR',
+    );
+    assert.equal(calls.length, 2);
+  });
+
   it('retries once on malformed JSON and succeeds on second attempt', async () => {
     const { client, calls } = createMockClient((_req, attempt) => {
       if (attempt === 1) {

@@ -71,6 +71,19 @@ function isTemporaryError(err) {
   return false;
 }
 
+/**
+ * Detects a per-day (daily) quota exhaustion specifically. Unlike per-minute
+ * rate limits, a daily quota only resets on a daily boundary, so retrying
+ * within the same request can never succeed and must fail fast with
+ * `429 AI_QUOTA_EXCEEDED` instead of being retried and masked as a 502.
+ *
+ * Detection uses only the error status and message body. The message is never
+ * logged.
+ */
+function isDailyQuotaError(err) {
+  return err?.status === 429 && /PerDay|per day/i.test(err?.message ?? '');
+}
+
 function countTotalFields(analysis) {
   let count = 0;
   for (const section of analysis.sections) {
@@ -293,6 +306,17 @@ function createGeminiService(options = {}) {
       } catch (err) {
         if (err.code === 'AI_TIMEOUT' || err.code === 'BATCH_CANCELLED') {
           throw err;
+        }
+
+        // A daily quota resets only on a daily boundary, so retrying here cannot
+        // succeed. Fail fast with an explicit 429 instead of retrying and then
+        // masking the failure as a generic 502 AI_SERVICE_ERROR.
+        if (isDailyQuotaError(err)) {
+          throw createAppError(
+            429,
+            'AI_QUOTA_EXCEEDED',
+            'The daily AI analysis limit has been reached. Please try again later.',
+          );
         }
 
         if (isTemporaryError(err) && tempRetriesLeft > 0) {

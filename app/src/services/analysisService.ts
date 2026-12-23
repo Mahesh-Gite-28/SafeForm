@@ -31,6 +31,7 @@ export type AnalysisErrorCode =
   | 'UNSUPPORTED_MEDIA_TYPE'
   | 'UNREADABLE_FORM'
   | 'RATE_LIMIT_EXCEEDED'
+  | 'AI_QUOTA_EXCEEDED'
   | 'SERVER_ERROR'
   | 'GATEWAY_TIMEOUT'
   | 'INVALID_RESPONSE'
@@ -147,7 +148,30 @@ async function deleteTempFile(uri: string): Promise<void> {
   }
 }
 
-function mapHttpStatusToError(status: number): AnalysisError {
+function getServerErrorCode(data: unknown): string | undefined {
+  if (typeof data !== 'object' || data === null) {
+    return undefined;
+  }
+  const error = (data as Record<string, unknown>).error;
+  if (typeof error !== 'object' || error === null) {
+    return undefined;
+  }
+  const code = (error as Record<string, unknown>).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+function mapHttpStatusToError(status: number, serverCode?: string): AnalysisError {
+  // The backend returns 429 for both per-minute rate limits and the daily AI
+  // quota; distinguish them so the daily limit shows an accurate message
+  // instead of a generic "try again in a minute".
+  if (status === 429 && serverCode === 'AI_QUOTA_EXCEEDED') {
+    return new AnalysisError(
+      'AI_QUOTA_EXCEEDED',
+      'The daily AI analysis limit has been reached. Please try again later.',
+      status,
+    );
+  }
+
   switch (status) {
     case 413:
       return new AnalysisError(
@@ -216,7 +240,10 @@ function mapRequestError(error: unknown, signal?: AbortSignal): AnalysisError {
     }
 
     if (error.response) {
-      return mapHttpStatusToError(error.response.status);
+      return mapHttpStatusToError(
+        error.response.status,
+        getServerErrorCode(error.response.data),
+      );
     }
 
     // No HTTP response received (offline, DNS failure, unreachable host, etc.).
